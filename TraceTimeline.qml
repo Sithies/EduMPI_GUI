@@ -216,8 +216,9 @@ Rectangle {
                     if (trace_timeline_view.traceState && trace_timeline_view.restored)
                         trace_timeline_view.traceState.selectedRank = selectedRank
                 }
-                // Click into the rows: the cursor goes to the time under the pointer; a click on a
-                // call then moves it to the call's start and selects its message (if matched).
+                // Click into the rows: the cursor goes to the start of the bar under the pointer
+                // (call or computation gap; the time under it where there is no bar), set once
+                // by timeClicked; a click on a P2P call also selects its message (if matched).
                 onTimeClicked: (ns, rank) => {
                     if (trace_timeline_view.traceState)
                         trace_timeline_view.traceState.cursorNs = ns
@@ -227,8 +228,6 @@ Rectangle {
                     if (!st)
                         return
                     st.lastBar = details
-                    if (details.function !== "Computation")
-                        st.cursorNs = details.startNs
                     st.selectedMessage = details.messageSender !== undefined
                             ? {sender: details.messageSender, receiver: details.messageReceiver,
                                sendNs: details.messageSendNs}
