@@ -76,6 +76,8 @@ public:
     Q_INVOKABLE void zoomAt(qreal x, double factor);
     Q_INVOKABLE void panBy(qreal dx);
     Q_INVOKABLE void showWholeRun();
+    // Zoomable: the shown range (size kept) centred on ns, clamped to the run.
+    Q_INVOKABLE void centerOn(qint64 ns);
     // Press at x: inside the view frame (when it is narrower than the run) starts a view drag,
     // else seeks (zoomable: on release without movement; a drag pans). Usable without mouse
     // events (tests).
@@ -226,6 +228,8 @@ private:
     int m_selectedRank = -1;
     qint64 m_hover = -1;
     bool m_exact = false;
+    int m_coarseFrom = 0; // exact columns of the last rebuild: [m_coarseFrom, m_coarseTo)
+    int m_coarseTo = 0;
     int m_wheelAccu = 0;
     enum class Drag { None, Pending, Pan, Marker } m_drag = Drag::None;
     qreal m_pressX = 0;

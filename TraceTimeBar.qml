@@ -28,6 +28,7 @@ Rectangle {
     readonly property real cursorNs: traceState ? traceState.cursorNs : 0
     readonly property real stepNs: traceState ? traceState.stepNs : 1e7
     readonly property bool playing: traceState ? traceState.playing : false
+    readonly property bool loading: model ? model.loadingDetail : false
 
     // Height the user dragged the bar to (top edge), remembered across runs.
     readonly property int minBarHeight: 120
@@ -67,6 +68,10 @@ Rectangle {
         lupePinnedFrom = clampLupeFrom(lupe.fromNs + deltaNs)
     }
     function centerLupe() { lupePinnedFrom = -1 }
+    function centerAll() {
+        centerLupe()
+        run_strip.centerOn(cursorNs)
+    }
 
     readonly property var stepChoices: [
         {ns: 1e9, label: "1 s"}, {ns: 1e8, label: "100 ms"}, {ns: 1e7, label: "10 ms"},
@@ -110,6 +115,8 @@ Rectangle {
         model: time_bar.model
         loadCursorDetail: time_bar.loadCursorDetail
         followView: follow_box.checked
+        // Load the magnifier's part before t too.
+        lookBeforeNs: time_bar.lupeSpan / 2
         eventRank: rank_only_box.checked && time_bar.traceState ? time_bar.traceState.selectedRank : -1
     }
 
@@ -132,6 +139,36 @@ Rectangle {
     Shortcut { sequence: "Shift+Left"; onActivated: ctl.previousEvent() }
     Shortcut { sequence: "Home"; onActivated: ctl.toStart() }
     Shortcut { sequence: "End"; onActivated: ctl.toEnd() }
+
+    // Turning arc (loading).
+    component Spinner: Item {
+        id: spin
+        property int size: 14
+        property color color: "#00FF00"
+        width: size
+        height: size
+        Canvas {
+            id: arc
+            anchors.fill: parent
+            onPaint: {
+                var c = getContext("2d")
+                c.reset()
+                c.lineWidth = Math.max(1.5, spin.size / 7)
+                c.strokeStyle = spin.color
+                c.lineCap = "round"
+                c.beginPath()
+                c.arc(width / 2, height / 2, width / 2 - c.lineWidth, 0, Math.PI * 1.5)
+                c.stroke()
+            }
+            RotationAnimator on rotation {
+                running: spin.visible
+                from: 0
+                to: 360
+                duration: 900
+                loops: Animation.Infinite
+            }
+        }
+    }
 
     component BarButton: Rectangle {
         id: btn
@@ -259,7 +296,10 @@ Rectangle {
                        + "<b>View follows</b> the timeline turns the page when the window leaves it.<br>"
                        + "<b>Zoom overview</b> the run strip can be zoomed (wheel) and panned (drag); the hairline above "
                        + "it shows which part of the run you see.<br>"
-                       + "<b>t = …</b> click and type a time in seconds, Enter.<br><br>"
+                       + "<b>⟲ t</b> centers the magnifier (and the zoomed overview) on t again.<br>"
+                       + "<b>t = …</b> click and type a time in seconds, Enter.<br>"
+                       + "<b>Loading</b> a turning circle (over the view and in the magnifier) while details of the trace "
+                       + "are read; until then the veiled parts show the overview resolution.<br><br>"
                        + "<b>Whole run</b> (upper strip) the frame is the timeline's view – drag it to move the view; "
                        + "click elsewhere to move t. The <span style='color:#f59e0b'>orange frame</span> is the part "
                        + "the lower strip magnifies (the funnel connects both).<br>"
@@ -267,7 +307,7 @@ Rectangle {
                        + "(green send, red receive, yellow wait, blue collective, grey compute), the selected rank on top, "
                        + "thin lines every step; t sits in the middle. Click: t to the nearest event · drag the red line: move t · "
                        + "drag elsewhere or swipe sideways / Shift+wheel: look before / after without moving t "
-                       + "(\u201c⟲ Center on t\u201d or any step brings t back to the middle) · wheel: zoom. "
+                       + "(\u201c⟲ t\u201d in the top row or any step brings t back to the middle) · wheel: zoom. "
                        + "\u201ccoarse\u201d: details not loaded yet.<br>"
                        + "<b>Edges</b> a fading edge with ◀ / ▶ and a time: the run goes on that far; a hard line "
                        + "with Start / End: the run starts or ends there (grey behind it).<br>"
@@ -432,6 +472,12 @@ Rectangle {
                 ToolTip.visible: hovered
                 ToolTip.delay: 500
                 ToolTip.text: qsTr("Wheel over the run strip zooms it, dragging pans it; off: the whole run")
+            }
+            BarButton {
+                label: qsTr("⟲ t")
+                tip: qsTr("Center on t: magnifier (and the zoomed overview) back to t")
+                accent: !time_bar.lupeCentered
+                onClicked: time_bar.centerAll()
             }
 
             Item { Layout.fillWidth: true }
@@ -660,48 +706,32 @@ Rectangle {
                           ? (Math.min(lupe.toNs, time_bar.lengthNs) - lupe.fromNs) / (lupe.toNs - lupe.fromNs) * lupe.width
                           : lupe.width
                 }
-                // Shifted away from t: back to centred.
-                Rectangle {
-                    visible: !time_bar.lupeCentered
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    anchors.bottom: parent.bottom
-                    anchors.bottomMargin: 2
-                    width: center_text.implicitWidth + 14
-                    height: 16
-                    radius: 8
-                    color: center_mouse.containsMouse ? "#111827" : "#cc111827"
-                    border.color: "#ff0000"
-                    Text {
-                        id: center_text
-                        anchors.centerIn: parent
-                        text: qsTr("⟲ Center on t")
-                        color: "white"
-                        font.pixelSize: 10
-                    }
-                    MouseArea {
-                        id: center_mouse
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: time_bar.centerLupe()
-                    }
-                }
-                // Data quality: drawn from the overview until the details are loaded.
+                // Not all of it exact: a small spinner while details load, else a quiet note.
                 Rectangle {
                     visible: !lupe.exact && time_bar.lengthNs > 0
                     anchors.top: parent.top
                     anchors.horizontalCenter: parent.horizontalCenter
                     anchors.topMargin: 2
-                    width: coarse_text.implicitWidth + 10
-                    height: 14
-                    radius: 3
-                    color: "#ccb45309"
-                    Text {
-                        id: coarse_text
+                    width: lupe_load_row.implicitWidth + 10
+                    height: 16
+                    radius: 8
+                    color: "#cc111827"
+                    Row {
+                        id: lupe_load_row
                         anchors.centerIn: parent
-                        text: qsTr("coarse – details loading")
-                        color: "white"
-                        font.pixelSize: 9
+                        spacing: 4
+                        Spinner {
+                            visible: time_bar.loading
+                            size: 11
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: time_bar.loading ? qsTr("loading details… %1 %").arg(time_bar.model.detailProgress)
+                                                   : qsTr("veiled part: overview resolution")
+                            color: "white"
+                            font.pixelSize: 9
+                        }
                     }
                 }
                 Text {

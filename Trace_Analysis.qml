@@ -241,6 +241,68 @@ Window {
             width: run_analysis_win.width - options_analysis.width
         }
 
+        // Details of the trace are being read (time bar / timeline): a quiet turning circle over
+        // the middle of the view, without blocking it; shown after a short delay (no flicker).
+        Rectangle {
+            id: detail_loading
+            readonly property var tl: nodesList ? nodesList.timeline : null
+            readonly property bool loading: tl !== null && tl.loadingDetail
+            property bool shown: false
+            onLoadingChanged: {
+                if (loading) {
+                    detail_loading_delay.restart()
+                } else {
+                    detail_loading_delay.stop()
+                    shown = false
+                }
+            }
+            Timer { id: detail_loading_delay; interval: 200; onTriggered: detail_loading.shown = detail_loading.loading }
+            visible: shown && !busyindicator.visible
+            anchors.centerIn: ascreen
+            z: 5
+            width: detail_loading_row.implicitWidth + 28
+            height: 44
+            radius: 22
+            color: "#b3111827"
+            Row {
+                id: detail_loading_row
+                anchors.centerIn: parent
+                spacing: 10
+                Item {
+                    width: 22
+                    height: 22
+                    anchors.verticalCenter: parent.verticalCenter
+                    Canvas {
+                        id: detail_loading_arc
+                        anchors.fill: parent
+                        onPaint: {
+                            var c = getContext("2d")
+                            c.reset()
+                            c.lineWidth = 3
+                            c.strokeStyle = "#00FF00"
+                            c.lineCap = "round"
+                            c.beginPath()
+                            c.arc(width / 2, height / 2, width / 2 - 3, 0, Math.PI * 1.5)
+                            c.stroke()
+                        }
+                        RotationAnimator on rotation {
+                            running: detail_loading.visible
+                            from: 0
+                            to: 360
+                            duration: 900
+                            loops: Animation.Infinite
+                        }
+                    }
+                }
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    color: "white"
+                    text: qsTr("Loading trace details … %1 %")
+                          .arg(detail_loading.tl ? detail_loading.tl.detailProgress : 0)
+                }
+            }
+        }
+
         Custom_BusyIndicator{
             id: busyindicator
             anchors.centerIn: ascreen

@@ -71,12 +71,7 @@ void TraceCursorController::setLoadCursorDetail(bool on)
     m_loadCursorDetail = on;
     emit loadCursorDetailChanged();
     if (on && m_model && m_model->windowed()) {
-        const trace::NsRange r = trace::cursorWindow(cursorNs(), stepNs(), traceLengthNs());
-        if (!m_model->covers(r.fromNs, r.toNs)) {
-            const trace::NsRange p =
-                trace::prefetchRange(cursorNs(), stepNs(), traceLengthNs(), m_model->maxDetailWindowNs());
-            requestCursorDetail(p.fromNs, p.toNs);
-        }
+        loadAround(cursorNs());
     }
 }
 
@@ -268,12 +263,7 @@ void TraceCursorController::onStateCursorChanged()
 {
     ensureVisible();
     if (m_loadCursorDetail && m_model && m_model->windowed()) {
-        const trace::NsRange r = trace::cursorWindow(cursorNs(), stepNs(), traceLengthNs());
-        if (!m_model->covers(r.fromNs, r.toNs)) {
-            const trace::NsRange p =
-                trace::prefetchRange(cursorNs(), stepNs(), traceLengthNs(), m_model->maxDetailWindowNs());
-            requestCursorDetail(p.fromNs, p.toNs);
-        }
+        loadAround(cursorNs());
     }
     const trace::NsRange r = trace::cursorWindow(cursorNs(), stepNs(), traceLengthNs());
     emit cursorMoved();
@@ -301,6 +291,36 @@ void TraceCursorController::ensureVisible()
     m_requestClock.restart();
 }
 
+qint64 TraceCursorController::lookBefore() const
+{
+    const qint64 maxWindow = m_model ? m_model->maxDetailWindowNs() : 0;
+    // At most half the loadable window, so [t - before, t + step) still fits.
+    return maxWindow > 0 ? std::clamp<qint64>(m_lookBeforeNs, 0, maxWindow / 2) : std::max<qint64>(0, m_lookBeforeNs);
+}
+
+void TraceCursorController::loadAround(qint64 t)
+{
+    if (!m_model || !m_model->windowed())
+        return;
+    const qint64 len = traceLengthNs();
+    const trace::NsRange w = trace::cursorWindow(t, stepNs(), len);
+    const qint64 from = std::max<qint64>(0, w.fromNs - lookBefore());
+    if (m_model->covers(from, w.toNs))
+        return;
+    // From a bit before t (what the magnifier shows) on, as far as one window may reach.
+    const trace::NsRange p = trace::prefetchRange(from, stepNs(), len, m_model->maxDetailWindowNs());
+    requestCursorDetail(p.fromNs, std::max(p.toNs, w.toNs));
+}
+
+void TraceCursorController::setLookBeforeNs(qint64 ns)
+{
+    ns = std::max<qint64>(0, ns);
+    if (ns == m_lookBeforeNs)
+        return;
+    m_lookBeforeNs = ns;
+    emit lookBeforeNsChanged();
+}
+
 bool TraceCursorController::requestCursorDetail(qint64 fromNs, qint64 toNs)
 {
     if (!m_model || toNs <= fromNs)
@@ -324,10 +344,8 @@ bool TraceCursorController::needsData(qint64 fromNs)
         return false;
     if (m_loadCursorDetail) {
         const bool fresh = m_requestClock.isValid() && m_requestClock.elapsed() < kRequestGraceMs;
-        if (!m_model->loadingDetail() && !fresh) {
-            const trace::NsRange p = trace::prefetchRange(fromNs, stepNs(), len, m_model->maxDetailWindowNs());
-            requestCursorDetail(p.fromNs, p.toNs);
-        }
+        if (!m_model->loadingDetail() && !fresh)
+            loadAround(fromNs);
     }
     const bool fresh = m_requestClock.isValid() && m_requestClock.elapsed() < kRequestGraceMs;
     return m_model->loadingDetail() || fresh;

@@ -429,6 +429,29 @@ private slots:
         QCOMPARE(lupe->fromNs(), 815 * kMs);
     }
 
+    // Partly loaded range: exact where the detail window reaches, the rest veiled (pyramid).
+    void lupeIsExactWhereLoaded()
+    {
+        TraceTimelineModel model;
+        model.addSnapshot({build(m_ring4, false), -1, -1, 1000 * kMs});
+        QVERIFY(model.requestDetail(0, 500 * kMs));
+        model.addSnapshot({build(m_ring4, true, 0, 500 * kMs, 0), 0, 500 * kMs});
+        QVERIFY(model.covers(0, 500 * kMs));
+        TraceLupeItem lupe;
+        lupe.setModel(&model);
+        lupe.setWidth(1000);
+        lupe.setHeight(40);
+        lupe.setFromNs(0);
+        lupe.setToNs(1000 * kMs);
+        const QImage img = render(lupe);
+        QVERIFY(!lupe.exact());
+        // 200 ms (loaded): R0 waits, exact bottom colour, plain Compute grey on top.
+        QCOMPARE(QColor(img.pixel(200, 2)), QColor(0xc9, 0xce, 0xd3));
+        QVERIFY(QColor(img.pixel(200, 38)) != QColor(0xc9, 0xce, 0xd3));
+        // 800 ms (not loaded): veiled, lighter than plain grey.
+        QVERIFY(QColor(img.pixel(800, 2)).lightness() > QColor(0xc9, 0xce, 0xd3).lightness());
+    }
+
     // The real TraceTimeBar.qml builds and its buttons drive the shared state.
     void timeBarQmlLoads()
     {

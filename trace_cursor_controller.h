@@ -30,6 +30,8 @@ class TraceCursorController : public QObject
     Q_PROPERTY(bool loadCursorDetail READ loadCursorDetail WRITE setLoadCursorDetail NOTIFY loadCursorDetailChanged)
     // The timeline view follows the cursor window (page flip when it leaves the view).
     Q_PROPERTY(bool followView READ followView WRITE setFollowView NOTIFY followViewChanged)
+    // How far before t the loaded detail should reach (the magnifier's part before t).
+    Q_PROPERTY(qint64 lookBeforeNs READ lookBeforeNs WRITE setLookBeforeNs NOTIFY lookBeforeNsChanged)
     Q_PROPERTY(bool waiting READ waiting NOTIFY waitingChanged)
     // The cursor window reaches the trace end.
     Q_PROPERTY(bool atEnd READ atEnd NOTIFY cursorMoved)
@@ -54,6 +56,8 @@ public:
     bool followView() const { return m_followView; }
     void setFollowView(bool on);
     bool waiting() const { return m_waiting; }
+    qint64 lookBeforeNs() const { return m_lookBeforeNs; }
+    void setLookBeforeNs(qint64 ns);
     bool atEnd() const;
     bool atStart() const;
 
@@ -86,6 +90,7 @@ signals:
     void loadCursorDetailChanged();
     void followViewChanged();
     void waitingChanged();
+    void lookBeforeNsChanged();
     void cursorMoved();
     // t was moved by a step, an event jump, playback or start / end (not by seek()).
     void navigated();
@@ -110,6 +115,9 @@ private:
     void updateTimer();
     void ensureVisible();
     bool requestCursorDetail(qint64 fromNs, qint64 toNs);
+    // Loads [t - lookBefore, ...) in detail unless the cursor window and the part before are loaded.
+    void loadAround(qint64 t);
+    qint64 lookBefore() const;
     double prop(const char *name, double fallback) const;
 
     QPointer<QObject> m_state;
@@ -118,6 +126,7 @@ private:
     bool m_loadCursorDetail = false;
     bool m_followView = true;
     bool m_waiting = false;
+    qint64 m_lookBeforeNs = 0;
     QTimer m_timer;
     QElapsedTimer m_waitClock;
     QElapsedTimer m_requestClock; // since the last detail request or view flip

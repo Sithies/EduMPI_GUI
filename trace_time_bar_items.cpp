@@ -219,6 +219,14 @@ void TraceRunStripItem::panBy(qreal dx)
     setRange(a + shift, b + shift);
 }
 
+void TraceRunStripItem::centerOn(qint64 ns)
+{
+    if (!m_zoomable || m_rangeTo <= m_rangeFrom)
+        return;
+    const qint64 span = m_rangeTo - m_rangeFrom;
+    setRange(ns - span / 2, ns - span / 2 + span);
+}
+
 void TraceRunStripItem::showWholeRun()
 {
     m_rangeFrom = m_rangeTo = 0;
@@ -735,18 +743,52 @@ void TraceLupeItem::rebuildCache()
         const auto detail = m_model->detail();
         exact = overview->complete || m_model->covers(m_from, m_to);
         const int rows = int(overview->rows.size());
+        // Columns [xa, xb) lie inside the loaded detail window and are drawn from raw
+        // activities; the others from the pyramid (coarse), so a partly loaded range is exact
+        // where it can be.
+        const double span = double(m_to - m_from);
+        auto tOf = [&](int x) { return m_from + qint64(std::llround(double(x) * span / w)); };
+        int xa = 0;
+        int xb = w;
+        if (!exact) {
+            xa = xb = 0;
+            if (detail && !detail->complete && detail->toNs > m_from && detail->fromNs < m_to) {
+                xa = std::clamp(int(std::ceil((double(detail->fromNs) - double(m_from)) * w / span)), 0, w);
+                xb = std::clamp(int(std::floor((double(detail->toNs) - double(m_from)) * w / span)), xa, w);
+                while (xb > xa && tOf(xb) > detail->toNs)
+                    --xb;
+                while (xa < xb && tOf(xa) < detail->fromNs)
+                    ++xa;
+            }
+        }
+        m_coarseFrom = xa;
+        m_coarseTo = xb;
         // Per column the number of ranks in each category.
         QVector<std::array<int, kCategoryCount>> counts(w);
         for (auto &c : counts)
             c.fill(0);
-        QVector<trace::ColumnSample> selected;
-        for (int r = 0; r < rows; ++r) {
-            const QVector<trace::ColumnSample> s = trace::sampleRow(*overview, detail.get(), r, m_from, m_to, w);
-            for (int x = 0; x < s.size() && x < w; ++x)
-                ++counts[x][int(s[x].category)];
-            if (overview->rows[r].rank == m_selectedRank)
-                selected = s;
-        }
+        QVector<trace::ColumnSample> selected(w, trace::ColumnSample{Category::Compute, false});
+        bool hasSelected = false;
+        auto sampleInto = [&](int x0, int x1, const trace::TimelineStore *store) {
+            if (x1 <= x0)
+                return;
+            for (int r = 0; r < rows; ++r) {
+                const QVector<trace::ColumnSample> s =
+                    trace::sampleRow(*overview, store, r, tOf(x0), tOf(x1), x1 - x0);
+                for (int i = 0; i < s.size() && x0 + i < w; ++i)
+                    ++counts[x0 + i][int(s[i].category)];
+                if (overview->rows[r].rank == m_selectedRank) {
+                    hasSelected = true;
+                    for (int i = 0; i < s.size() && x0 + i < w; ++i)
+                        selected[x0 + i] = s[i];
+                }
+            }
+        };
+        sampleInto(0, xa, nullptr);
+        sampleInto(xa, xb, detail.get());
+        sampleInto(xb, w, nullptr);
+        if (!hasSelected)
+            selected.clear();
         const int band = selected.isEmpty() ? 0 : kRankBandPx + 1;
         const int stackH = h - band;
         QPainter p(&m_cache);
@@ -768,6 +810,14 @@ void TraceLupeItem::rebuildCache()
         }
         if (band > 0)
             p.fillRect(QRect(0, kRankBandPx, w, 1), Qt::white);
+        // Coarse columns (pyramid only) veiled a little.
+        if (!exact) {
+            const QColor veil(0xff, 0xff, 0xff, 0x60);
+            p.fillRect(QRect(0, 0, xa, h), veil);
+            p.fillRect(QRect(xb, 0, w - xb, h), veil);
+        }
+    } else {
+        m_coarseFrom = m_coarseTo = 0;
     }
     if (exact != m_exact) {
         m_exact = exact;
