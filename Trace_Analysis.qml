@@ -291,16 +291,15 @@ Window {
             id: bottom_main
             live: false
             anchors.bottom: parent.bottom
-            // Replaced by the overview while the Trace Timeline view is shown (kept alive, so
-            // switching back restores it unchanged).
-            visible: run_analysis_win.selected_screen !== "TraceTimeline"
+            // Replaced by the trace time bar wherever the window has a timeline (trace builds);
+            // kept (hidden) for its place in the layout and for builds without one.
+            visible: !trace_time_bar_loader.active
         }
-        // The bar (and its playback) is hidden in the Trace Timeline view: pause there, so it
-        // does not keep replacing the 3D/2D/Matrix data in the background.
+        // The hidden bar must not keep replacing the 3D/2D/Matrix data in the background.
         Connections {
-            target: run_analysis_win
-            function onSelected_screenChanged(){
-                if(run_analysis_win.selected_screen === "TraceTimeline"){
+            target: trace_time_bar_loader
+            function onActiveChanged(){
+                if(trace_time_bar_loader.active){
                     bottom_main.pausePlayback()
                 }
             }
@@ -313,25 +312,46 @@ Window {
             function onSignalToUpdateData(){ run_analysis_win.traceWindowNote = "" }
             function onSignalToShowTimestampData(){ run_analysis_win.traceWindowNote = "" }
         }
-        // TraceOverviewItem exists only in trace builds: loaded from a separate file and only
-        // when the window has a timeline.
+        // Time bar (TraceTimeBar.qml): moves traceState.cursorNs for all views. Its types exist
+        // only in trace builds: loaded from a separate file and only when there is a timeline.
         Loader {
-            id: trace_overview_loader
+            id: trace_time_bar_loader
             x: bottom_main.x
             y: bottom_main.y
             width: bottom_main.width
             height: bottom_main.height
-            active: run_analysis_win.selected_screen === "TraceTimeline"
-                    && nodesList !== null && nodesList.timeline !== null
+            active: nodesList !== null && nodesList.timeline !== null
             visible: active
-            source: "/TraceOverviewBar.qml"
+            source: "/TraceTimeBar.qml"
             onLoaded: {
                 item.model = Qt.binding(function(){ return nodesList ? nodesList.timeline : null })
-                item.viewStartNs = Qt.binding(function(){ return run_analysis_win.traceState.viewStartNs })
-                item.viewEndNs = Qt.binding(function(){ return run_analysis_win.traceState.viewEndNs })
-                item.windowMoved.connect(function(startNs, endNs){
-                    run_analysis_win.traceState.viewRequested(startNs, endNs)
-                })
+                item.traceState = run_analysis_win.traceState
+                // Without the timeline view nobody else loads detail for the cursor window.
+                item.loadCursorDetail = Qt.binding(function(){ return run_analysis_win.selected_screen !== "TraceTimeline" })
+            }
+        }
+        // 3D/2D/Matrix of the database views follow the cursor window (whole seconds where it
+        // is not loaded in detail), coalesced: at most one window per showTraceWindow answer.
+        Timer {
+            id: cursor_window_push
+            interval: 80
+            property real fromNs: 0
+            property real toNs: 0
+            onTriggered: {
+                if(run_analysis_win.selected_screen === "TraceTimeline"){
+                    return
+                }
+                nodesList.showTraceWindow(fromNs / 1e9, toNs / 1e9)
+            }
+        }
+        Connections {
+            target: trace_time_bar_loader.item ? trace_time_bar_loader.item.controller : null
+            function onCursorWindowChanged(fromNs, toNs){
+                cursor_window_push.fromNs = fromNs
+                cursor_window_push.toNs = toNs
+                if(!cursor_window_push.running){
+                    cursor_window_push.start()
+                }
             }
         }
     }

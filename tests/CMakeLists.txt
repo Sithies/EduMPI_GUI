@@ -12,6 +12,7 @@ function(edumpi_add_trace_test name)
 endfunction()
 
 edumpi_add_trace_test(build)
+edumpi_add_trace_test(cursor_math)
 edumpi_add_trace_test(aggregator ring4_scenario.h ring4_scenario.cpp)
 edumpi_add_trace_test(otf2_reader
     otf2_fixture.h otf2_fixture.cpp
@@ -43,3 +44,12 @@ edumpi_add_trace_test(timeline_item
 find_package(Qt6 REQUIRED COMPONENTS Quick)
 target_link_libraries(tst_trace_timeline_item PRIVATE Qt6::Gui Qt6::Quick)
 set_tests_properties(trace_timeline_item PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# Time bar: cursor controller and its strips (painted into a QImage) and TraceTimeBar.qml.
+edumpi_add_trace_test(time_bar
+    otf2_fixture.h otf2_fixture.cpp
+    ${PROJECT_SOURCE_DIR}/trace_cursor_controller.h ${PROJECT_SOURCE_DIR}/trace_cursor_controller.cpp
+    ${PROJECT_SOURCE_DIR}/trace_time_bar_items.h ${PROJECT_SOURCE_DIR}/trace_time_bar_items.cpp)
+target_include_directories(tst_trace_time_bar PRIVATE ${PROJECT_SOURCE_DIR})
+target_link_libraries(tst_trace_time_bar PRIVATE Qt6::Gui Qt6::Quick Qt6::Qml)
+set_tests_properties(trace_time_bar PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
