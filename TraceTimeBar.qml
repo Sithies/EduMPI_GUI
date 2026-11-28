@@ -106,6 +106,45 @@ Rectangle {
         ToolTip.text: tip
     }
 
+
+    // Explanation of the time bar, opened with the i button (above the bar).
+    Popup {
+        id: help_popup
+        parent: time_bar
+        width: Math.min(640, time_bar.width - 12)
+        x: time_bar.width - width - 6
+        y: -height - 6
+        padding: 14
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+        background: Rectangle { color: "#2b2b2b"; radius: 6; border.color: "#00FF00" }
+        contentItem: Text {
+            width: help_popup.availableWidth
+            wrapMode: Text.Wrap
+            color: "white"
+            textFormat: Text.RichText
+            font.pixelSize: 13
+            text: qsTr("<b style='color:#00FF00'>Time bar</b> – sets the time <b>t</b> all trace views show "
+                       + "(red line). They show the window <b>[t, t + step)</b> (green), cut off at the end of the trace.<br><br>"
+                       + "<b>⏮ ◆‹ ‹ ▶ › ›◆ ⏭</b> start · previous event · step back · play · step forward · next event · last window. "
+                       + "An event is the start or end of an MPI call; the end of a receive is the arrival of its message.<br>"
+                       + "<b>Step</b> length of the window and of one step (1 s … 1 µs).<br>"
+                       + "<b>Speed</b> steps per real second while playing – not seconds of the trace. "
+                       + "Example: step 10 ms, speed 5 → 50 ms of the trace per second.<br>"
+                       + "<b>Events of rank N</b> jumps only to events of the rank selected in the timeline.<br>"
+                       + "<b>View follows</b> the timeline turns the page when the window leaves it.<br>"
+                       + "<b>t = …</b> click and type a time in seconds, Enter.<br><br>"
+                       + "<b>Thin strip</b> the whole run; the frame is the timeline's view – drag it to move the view, "
+                       + "click or drag elsewhere to move t.<br>"
+                       + "<b>Wide strip</b> magnifier around t: per column how many ranks are in which state "
+                       + "(green send, red receive, yellow wait, blue collective, grey compute), the selected rank on top, "
+                       + "thin lines every step. Click: t to the nearest event · drag: move t · wheel: zoom. "
+                       + "\u201ccoarse\u201d: details not loaded yet.<br>"
+                       + "<b>Timeline</b> click a bar: t to its start · drag the red line or its knob: move t.<br><br>"
+                       + "<b>Keys</b> Space play/pause · ←/→ step · Shift+←/→ event · Home/End.<br>"
+                       + "While playing, \u201cLoading details…\u201d means playback waits for the data of the next window.")
+        }
+    }
+
     ColumnLayout {
         anchors.fill: parent
         anchors.leftMargin: 6
@@ -133,7 +172,15 @@ Rectangle {
             BarButton { label: "›◆"; tip: qsTr("Next event (Shift+→): start or end of an MPI call, also a message's arrival"); enabled: !ctl.atEnd; onClicked: ctl.nextEvent() }
             BarButton { label: "⏭"; tip: qsTr("To the last window (End)"); enabled: !ctl.atEnd; onClicked: ctl.toEnd() }
 
-            Text { text: qsTr("Step"); color: "white"; Layout.leftMargin: 8 }
+            Text {
+                text: qsTr("Step")
+                color: "white"
+                Layout.leftMargin: 8
+                HoverHandler { id: step_label_hover }
+                ToolTip.visible: step_label_hover.hovered
+                ToolTip.delay: 300
+                ToolTip.text: qsTr("Window length: the views show [t, t + step); › moves t by one step")
+            }
             ComboBox {
                 id: step_box
                 Layout.preferredWidth: 92
@@ -154,6 +201,15 @@ Rectangle {
                 ToolTip.delay: 500
                 ToolTip.text: qsTr("Length of the window [t, t + step) the views show")
             }
+            Text {
+                text: qsTr("Speed")
+                color: "white"
+                Layout.leftMargin: 8
+                HoverHandler { id: speed_label_hover }
+                ToolTip.visible: speed_label_hover.hovered
+                ToolTip.delay: 300
+                ToolTip.text: qsTr("Playback: steps per real second (not seconds of the trace)")
+            }
             SpinBox {
                 id: speed_box
                 Layout.preferredWidth: 96
@@ -165,9 +221,20 @@ Rectangle {
                 onValueModified: if (time_bar.traceState) time_bar.traceState.stepsPerSecond = value
                 ToolTip.visible: hovered
                 ToolTip.delay: 500
-                ToolTip.text: qsTr("Steps per second while playing")
+                ToolTip.text: qsTr("Steps per second while playing: %1 × %2 = %3 of the trace per real second")
+                              .arg(value).arg(time_bar.unitLabel(time_bar.stepNs))
+                              .arg(time_bar.unitLabel(value * time_bar.stepNs))
             }
-            Text { text: qsTr("/s"); color: "white" }
+            Text {
+                text: qsTr("steps/s")
+                color: "white"
+            }
+            Text {
+                // What playback covers per real second, e.g. "= 50 ms/s".
+                text: "= " + time_bar.unitLabel(speed_box.value * time_bar.stepNs) + qsTr(" per s")
+                color: "#9ca3af"
+                font.pixelSize: 11
+            }
 
             CheckBox {
                 id: rank_only_box
@@ -258,6 +325,13 @@ Rectangle {
                 ToolTip.text: qsTr("Window %1 – %2 · click to type a time in seconds")
                               .arg(time_bar.formatSeconds(time_bar.cursorNs))
                               .arg(time_bar.formatSeconds(Math.min(time_bar.lengthNs, time_bar.cursorNs + time_bar.stepNs)))
+            }
+            BarButton {
+                id: info_button
+                label: "i"
+                tip: qsTr("How the time bar works")
+                accent: help_popup.opened
+                onClicked: help_popup.opened ? help_popup.close() : help_popup.open()
             }
         }
 

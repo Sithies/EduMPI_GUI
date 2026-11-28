@@ -499,6 +499,19 @@ private slots:
         QCOMPARE(gap.value(QStringLiteral("function")).toString(), QStringLiteral("Computation"));
         QVERIFY(gap.value(QStringLiteral("startNs")).toDouble() < 250e6);
         QCOMPARE(state->property("cursorNs").toDouble(), gap.value(QStringLiteral("startNs")).toDouble());
+
+        // Dragging the cursor line moves t (by the dragged distance, at the view's scale).
+        auto *handle = rootItem->findChild<QQuickItem *>(QStringLiteral("cursorHandle"));
+        QVERIFY(handle);
+        QTRY_VERIFY(handle->isVisible());
+        const double before = state->property("cursorNs").toDouble();
+        const QPointF p0 = handle->mapToScene(QPointF(handle->width() / 2, 100));
+        QTest::mousePress(&win, Qt::LeftButton, {}, p0.toPoint());
+        for (int dx = 10; dx <= 100; dx += 10)
+            QTest::mouseMove(&win, (p0 + QPointF(dx, 0)).toPoint());
+        QTest::mouseRelease(&win, Qt::LeftButton, {}, (p0 + QPointF(100, 0)).toPoint());
+        const double moved = state->property("cursorNs").toDouble() - before;
+        QVERIFY2(qAbs(moved - 100 * span / plot) <= 2 * span / plot, qPrintable(QString::number(moved)));
         QVERIFY(message().isNull());
     }
 
