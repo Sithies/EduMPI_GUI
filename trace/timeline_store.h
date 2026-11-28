@@ -25,6 +25,12 @@ Category categorize(const QString &function, CallKind kind);
 // MPI_Waitall / MPI_Testall) or into TimelineStore::collectives (collective call, one link).
 // waitNs (calls that complete receives) = max late-sender wait of those messages, capped at
 // the call's duration; drawn at the start of the bar.
+// depth = number of earlier activities of the row (in start order) still running at startNs,
+// capped at kMaxActivityDepth; set by TimelineBuilder::finish(). depth 0 means no earlier
+// activity reaches past startNs, so backward scans for calls open at a time can stop there.
+// kActivityDepthUnknown (default, hand-built stores) = not computed: scans do not stop early.
+constexpr quint8 kMaxActivityDepth = 254;
+constexpr quint8 kActivityDepthUnknown = 255;
 struct Activity {
     qint64 startNs;
     qint64 endNs;
@@ -33,7 +39,9 @@ struct Activity {
     quint16 linkCount;
     quint16 function; // index into TimelineStore::functions
     Category category;
+    quint8 depth = kActivityDepthUnknown; // fits in the padding: sizeof stays 40
 };
+
 
 // One user-function region; depth 0 = program root, capped at kMaxUserDepth (deeper regions
 // are stored with depth kMaxUserDepth). Which spans a store holds:
@@ -94,6 +102,9 @@ struct RankRow {
     QVector<QVector<qint32>> spansByDepth;
     QVector<QVector<qint32>> spansByDepthCoarse;
 };
+
+// Sets Activity::depth of row.activities (sorted by startNs). O(n log n).
+void computeActivityDepths(RankRow &row);
 
 // Shortest user span kept for overview zoom: a level-1 pyramid bin (trace length / 4096).
 constexpr qint64 coarseSpanNs(qint64 traceLengthNs)

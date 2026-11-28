@@ -302,18 +302,19 @@ HitResult activityAt(const TimelineStore &detail, int rowIndex, qint64 ns)
     auto it = std::upper_bound(acts.begin(), acts.end(), ns,
                                [](qint64 t, const Activity &a) { return t < a.startNs; });
     const qsizetype next = it - acts.begin();
-    // Innermost containing call: the latest-starting one still running at ns. MPI calls nest
-    // rarely and shallowly, so a short backward scan suffices.
-    constexpr qsizetype kNestScan = 64;
+    // Innermost containing call: the latest-starting one still running at ns. The backward
+    // scan stops at the first activity of depth 0 (no earlier one reaches past its start).
     const Activity *hit = nullptr;
     qint64 gapStart = lo;
-    for (qsizetype i = next - 1; i >= 0 && i >= next - kNestScan; --i) {
+    for (qsizetype i = next - 1; i >= 0; --i) {
         const Activity &a = acts[i];
         if (a.endNs > ns) {
             hit = &a;
             break;
         }
         gapStart = std::max(gapStart, a.endNs);
+        if (a.depth == 0)
+            break;
     }
 
     if (hit) {
@@ -524,10 +525,6 @@ QVector<ColumnSample> rankStatesInWindow(const TimelineStore &overview, const Ti
 
 namespace {
 
-// Activities that may still be open at a time: MPI calls nest only a few levels deep (e.g. a
-// MPI_Wait inside a tool's wrapper), so a short look back finds every open one.
-constexpr int kOpenLookback = 64;
-
 // Nearest activity start / end of one row strictly after (forward) or before ns; -1 if none.
 qint64 adjacentInRow(const RankRow &row, qint64 ns, bool forward)
 {
@@ -543,17 +540,22 @@ qint64 adjacentInRow(const RankRow &row, qint64 ns, bool forward)
                                    [](qint64 t, const Activity &a) { return t < a.startNs; });
         if (it != acts.end())
             take(it->startNs);
-        for (auto b = it; b != acts.begin() && it - b < kOpenLookback;) {
+        // Back to the first activity of depth 0: nothing earlier reaches past its start.
+        for (auto b = it; b != acts.begin();) {
             --b;
             take(b->endNs);
+            if (b->depth == 0)
+                break;
         }
     } else {
         auto it = std::lower_bound(acts.begin(), acts.end(), ns,
                                    [](const Activity &a, qint64 t) { return a.startNs < t; });
-        for (auto b = it; b != acts.begin() && it - b < kOpenLookback;) {
+        for (auto b = it; b != acts.begin();) {
             --b;
             take(b->startNs);
             take(b->endNs);
+            if (b->depth == 0)
+                break;
         }
     }
     return best;
