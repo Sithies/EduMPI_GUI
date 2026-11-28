@@ -38,6 +38,8 @@ add_library(edumpi_trace STATIC
     memory_budget.h
     memory_budget.cpp
     timeline_snapshot.h
+    cursor_math.h
+    cursor_math.cpp
     trace_timeline_model.h
     trace_timeline_model.cpp
     timeline_view_math.h

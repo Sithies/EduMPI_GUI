@@ -140,6 +140,11 @@ Trace_Data_Source::Trace_Data_Source(const QString &tracePathOrUrl, QObject *par
     qRegisterMetaType<trace::TimelineSnapshot>();
 }
 
+Trace_Data_Source::~Trace_Data_Source()
+{
+    cancelPrefetch(); // the background reads use this object's data: stop and join them
+}
+
 QDateTime Trace_Data_Source::startTimestamp() const
 {
     if (m_start.isValid())
@@ -435,8 +440,15 @@ void Trace_Data_Source::set_thread_running(bool running)
 {
     m_cancel.store(!running);
     if (!running) {
-        QMutexLocker lock(&m_detailMutex);
-        m_detailCancel.store(true);
+        {
+            QMutexLocker lock(&m_detailMutex);
+            m_detailCancel.store(true);
+        }
+        // Background loads live on this object's thread.
+        if (QThread::currentThread() == thread())
+            cancelPrefetch();
+        else
+            QMetaObject::invokeMethod(this, &Trace_Data_Source::cancelPrefetch, Qt::QueuedConnection);
     }
 }
 
@@ -490,6 +502,27 @@ void Trace_Data_Source::processDetailRequest()
             emit timelineReady(TimelineSnapshot{nullptr, from, to});
         return;
     }
+
+    m_focusNs = from + (to - from) / 2;
+    m_awaitGen = 0;
+    // Kept in memory (answered before or loaded in the background): answer at once.
+    if (const auto cached = cachedWindow(from, to)) {
+        m_detailStore = cached;
+        emit timelineReady(TimelineSnapshot{m_detailStore, from, to});
+        schedulePrefetch();
+        return;
+    }
+    // Being loaded in the background: wait for it (onPrefetchDone answers).
+    for (const auto &task : m_prefetch) {
+        if (!task->cancel.load() && task->fromNs <= from && task->toNs >= to) {
+            m_awaitGen = gen;
+            m_awaitFrom = from;
+            m_awaitTo = to;
+            return;
+        }
+    }
+    // Elsewhere: the background loads would only compete with this read.
+    cancelPrefetch();
 
     // [from, to] widened by 50 % on each side; margins (then the window) shrunk to the cap.
     const qint64 len = std::max<qint64>(m_meta.traceLengthNs, 0);
@@ -550,7 +583,9 @@ void Trace_Data_Source::processDetailRequest()
         }
         if (store && store->bytesUsed() <= cap) {
             m_detailStore = store;
+            addToCache(m_detailStore);
             emit timelineReady(TimelineSnapshot{m_detailStore, from, to});
+            schedulePrefetch();
             return;
         }
         const bool overBudget = builder.overBudget() || store != nullptr; // store: larger than the cap
@@ -595,6 +630,8 @@ void Trace_Data_Source::showTraceWindow(qint64 fromNs, qint64 toNs)
         store = m_overview;
     else if (covers(m_detailStore))
         store = m_detailStore;
+    else if (const auto cached = cachedWindow(from, to))
+        store = cached;
 
     if (store) {
         const WindowAggregate w = store->aggregate(from, to);
@@ -617,4 +654,244 @@ void Trace_Data_Source::showTraceWindow(qint64 fromNs, qint64 toNs)
     emitRows(toInt(secFrom), toInt(secTo));
     emitDetails(toInt(secFrom), toInt(secTo));
     emit traceWindowShown(secFrom * kNsPerSecond, (secTo + 1) * kNsPerSecond, false);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Detail windows kept in memory and loaded in the background (see requestDetail).
+
+std::shared_ptr<const TimelineStore> Trace_Data_Source::cachedWindow(qint64 fromNs, qint64 toNs) const
+{
+    for (auto it = m_cache.rbegin(); it != m_cache.rend(); ++it) {
+        const auto &s = *it;
+        if (s && (s->complete || (fromNs >= s->fromNs && toNs <= s->toNs && s->pyramid.levels == 0)))
+            return s;
+    }
+    return {};
+}
+
+quint64 Trace_Data_Source::cachedDetailBytes() const
+{
+    quint64 bytes = 0;
+    for (const auto &s : m_cache)
+        bytes += s ? s->bytesUsed() : 0;
+    return bytes;
+}
+
+quint64 Trace_Data_Source::detailCacheLimitBytes() const
+{
+    // What the overview leaves of the budget, less room for building one window (budget / 4,
+    // the builder's cap); at least that one window.
+    const quint64 cap = std::max<quint64>(m_budget / 4, 1);
+    const quint64 overview = m_overview ? m_overview->bytesUsed() : 0;
+    return m_budget > overview + 2 * cap ? m_budget - overview - cap : cap;
+}
+
+quint64 Trace_Data_Source::reservedBytes() const
+{
+    quint64 bytes = 0;
+    for (const auto &task : m_prefetch)
+        bytes += task->reserve;
+    return bytes;
+}
+
+qint64 Trace_Data_Source::distanceToFocus(qint64 fromNs, qint64 toNs) const
+{
+    if (m_focusNs >= fromNs && m_focusNs < toNs)
+        return 0;
+    return m_focusNs < fromNs ? fromNs - m_focusNs : m_focusNs - toNs + 1;
+}
+
+void Trace_Data_Source::addToCache(const std::shared_ptr<const TimelineStore> &store)
+{
+    if (!store || std::find(m_cache.begin(), m_cache.end(), store) != m_cache.end())
+        return;
+    m_cache.push_back(store);
+    makeRoom(0, -1); // over the limit: the farthest others go
+}
+
+bool Trace_Data_Source::makeRoom(quint64 needed, qint64 keepWithinNs)
+{
+    const quint64 limit = detailCacheLimitBytes();
+    // Only if dropping the windows farther than keepWithinNs makes enough room: else keep all.
+    quint64 droppable = 0;
+    for (const auto &s : m_cache)
+        if (s != m_detailStore && distanceToFocus(s->fromNs, s->toNs) > keepWithinNs)
+            droppable += s->bytesUsed();
+    const quint64 used = cachedDetailBytes() + reservedBytes() + needed;
+    if (used > limit && used - std::min(used, droppable) > limit)
+        return false;
+    while (cachedDetailBytes() + reservedBytes() + needed > limit) {
+        auto farthest = m_cache.end();
+        qint64 farthestDist = -1;
+        for (auto it = m_cache.begin(); it != m_cache.end(); ++it) {
+            if (*it == m_detailStore)
+                continue; // the window shown last stays
+            const qint64 d = distanceToFocus((*it)->fromNs, (*it)->toNs);
+            if (d > farthestDist) {
+                farthestDist = d;
+                farthest = it;
+            }
+        }
+        if (farthest == m_cache.end() || farthestDist <= keepWithinNs)
+            return false;
+        m_cache.erase(farthest);
+    }
+    return true;
+}
+
+void Trace_Data_Source::cancelPrefetch()
+{
+    for (const auto &task : m_prefetch)
+        task->cancel.store(true);
+    for (const auto &task : m_prefetch)
+        if (task->worker.joinable())
+            task->worker.join();
+    m_prefetch.clear(); // their queued onPrefetchDone find nothing and return
+}
+
+void Trace_Data_Source::schedulePrefetch()
+{
+    if (!m_windowed.load() || m_cancel.load() || !m_loaded)
+        return;
+    const qint64 len = std::max<qint64>(m_meta.traceLengthNs, 0);
+    // Half a detail window: quicker to read and to drop than whole windows, and any range up
+    // to a quarter window (the time bar's cursor window and magnifier) lies inside one block.
+    if (m_blockNs <= 0 || m_blockNs > m_maxDetailWindowNs / 2)
+        m_blockNs = std::max<qint64>(1, m_maxDetailWindowNs / 2);
+    const qint64 block = m_blockNs;
+    if (block <= 0 || m_maxDetailWindowNs >= len)
+        return;
+    // Blocks of `block` ns, one every half block: any range up to half a block lies wholly
+    // inside one of them.
+    const qint64 half = std::max<qint64>(1, block / 2);
+    const qint64 blocks = (len + half - 1) / half;
+    const qint64 centre = std::clamp<qint64>(m_focusNs / half, 0, blocks - 1);
+    const quint64 cap = std::max<quint64>(m_budget / 4, 1);
+    // Room each load keeps free while it is built (its builder stops there): 1.5 × what a
+    // block holds at the density of the windows loaded so far, at most the cap.
+    double bytes = 0;
+    double span = 0;
+    for (const auto &s : m_cache) {
+        bytes += double(s->bytesUsed());
+        span += double(std::max<qint64>(1, s->toNs - s->fromNs));
+    }
+    const double expected = span > 0 ? bytes / span * double(block) : double(cap) / 2;
+    const quint64 reserve = std::clamp<quint64>(quint64(expected * 1.5), 1, cap);
+
+    // Outward from the block of the focus: same, after, before, 2 after, 2 before, ...
+    for (qint64 k = 0; k <= 2 * blocks && int(m_prefetch.size()) < kPrefetchWorkers; ++k) {
+        const qint64 offset = (k + 1) / 2 * (k % 2 == 1 ? 1 : -1);
+        const qint64 idx = centre + offset;
+        if (idx < 0 || idx >= blocks)
+            continue;
+        const qint64 bFrom = idx * half;
+        const qint64 bTo = std::min(len, bFrom + block);
+        if (m_failedBlocks.contains(idx) || cachedWindow(bFrom, bTo))
+            continue;
+        // Mostly inside a kept window (e.g. the one just read for a request): not worth it.
+        qint64 covered = 0;
+        for (const auto &w : m_cache)
+            covered = std::max(covered, std::min(bTo, w->toNs) - std::max(bFrom, w->fromNs));
+        if (covered * 4 >= (bTo - bFrom) * 3)
+            continue;
+        bool running = false;
+        for (const auto &task : m_prefetch)
+            running = running || task->block == idx;
+        if (running)
+            continue;
+        // Full: only windows farther away than this block make room for it.
+        if (!makeRoom(reserve, distanceToFocus(bFrom, bTo)))
+            break;
+
+        auto task = std::make_unique<Prefetch>();
+        Prefetch *t = task.get();
+        t->block = idx;
+        t->fromNs = bFrom;
+        t->toNs = bTo;
+        t->reserve = reserve;
+        const int checkpoint = m_index.indexBefore(bFrom);
+        const auto resume = checkpoint >= 0 ? m_index.at(checkpoint) : nullptr;
+        const QString anchor = m_anchor;
+        t->worker = std::thread([this, t, anchor, resume] {
+            TraceAggregator agg;
+            TimelineBuilder builder(agg, t->fromNs, t->toNs, true, 0);
+            builder.setByteCap(t->reserve, &t->cancel);
+            TraceMeta meta;
+            QString error;
+            ReadOptions options;
+            options.cancel = &t->cancel;
+            options.resumeFrom = resume;
+            const bool ok = readOtf2(anchor, builder, &meta, &error, options);
+            if (builder.overBudget()) {
+                t->overBudget = true;
+            } else if (ok && !t->cancel.load()) {
+                agg.finish(meta.traceLengthNs);
+                auto store = builder.finish();
+                if (store && store->bytesUsed() <= t->reserve)
+                    t->store = std::move(store);
+                else
+                    t->overBudget = store != nullptr;
+            }
+            QMetaObject::invokeMethod(this, [this, t] { onPrefetchDone(t); }, Qt::QueuedConnection);
+        });
+        m_prefetch.push_back(std::move(task));
+    }
+}
+
+void Trace_Data_Source::onPrefetchDone(Prefetch *task)
+{
+    auto it = std::find_if(m_prefetch.begin(), m_prefetch.end(), [task](const auto &p) { return p.get() == task; });
+    if (it == m_prefetch.end())
+        return; // cancelled and dropped meanwhile
+    std::unique_ptr<Prefetch> done = std::move(*it);
+    m_prefetch.erase(it);
+    if (done->worker.joinable())
+        done->worker.join();
+    if (done->overBudget) {
+        // Denser than the average the window cap assumes: halve the blocks (new grid), down to
+        // 1/16 window; below that the block is given up.
+        const qint64 minBlock = std::max<qint64>(1, m_maxDetailWindowNs / 16);
+        if (done->toNs - done->fromNs == m_blockNs && m_blockNs / 2 >= minBlock) {
+            m_blockNs /= 2;
+            m_failedBlocks.clear();
+        } else if (done->toNs - done->fromNs <= m_blockNs) {
+            m_failedBlocks.insert(done->block);
+        }
+    }
+    std::shared_ptr<const TimelineStore> store = std::move(done->store);
+    if (store && !done->cancel.load() && !m_cancel.load()) {
+        m_cache.push_back(store);
+        answerAwaitingRequest(store);
+        makeRoom(0, -1);
+    }
+    if (m_awaitGen != 0) {
+        // The awaited block failed: read the request itself.
+        bool stillComing = false;
+        for (const auto &t : m_prefetch)
+            stillComing = stillComing || (t->fromNs <= m_awaitFrom && t->toNs >= m_awaitTo);
+        if (!stillComing && m_awaitGen == m_detailGen.load()) {
+            QMutexLocker lock(&m_detailMutex);
+            m_detailDone = m_awaitGen - 1; // processDetailRequest takes it up again
+            m_awaitGen = 0;
+            lock.unlock();
+            processDetailRequest();
+            return;
+        }
+    }
+    schedulePrefetch();
+}
+
+void Trace_Data_Source::answerAwaitingRequest(const std::shared_ptr<const TimelineStore> &store)
+{
+    if (m_awaitGen == 0 || !store)
+        return;
+    if (m_awaitGen != m_detailGen.load()) {
+        m_awaitGen = 0; // a newer request is queued and answers itself
+        return;
+    }
+    if (m_awaitFrom < store->fromNs || m_awaitTo > store->toNs)
+        return;
+    m_awaitGen = 0;
+    m_detailStore = store;
+    emit timelineReady(TimelineSnapshot{store, m_awaitFrom, m_awaitTo});
 }

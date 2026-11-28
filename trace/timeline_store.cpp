@@ -1,5 +1,8 @@
 #include "timeline_store.h"
 
+#include <functional>
+#include <queue>
+
 #include <QMap>
 #include <QSet>
 
@@ -231,6 +234,18 @@ quint64 estimateTimelineBytes(quint64 eventCount, bool hasMetrics, int ranks, in
     const quint64 e = hasMetrics ? quint64(double(eventCount) * 0.6) : eventCount;
     return e / 2 * sizeof(Activity) + e / 4 * (sizeof(Message) + 8) + e / 8 * (sizeof(UserSpan) + 2 * sizeof(qint32))
          + pyramidBytes(ranks, pyramidLevels);
+}
+
+void computeActivityDepths(RankRow &row)
+{
+    // Ends of the activities started so far that are still running (min-heap).
+    std::priority_queue<qint64, std::vector<qint64>, std::greater<qint64>> open;
+    for (Activity &a : row.activities) {
+        while (!open.empty() && open.top() <= a.startNs)
+            open.pop();
+        a.depth = quint8(std::min<size_t>(open.size(), kMaxActivityDepth));
+        open.push(a.endNs);
+    }
 }
 
 } // namespace trace
