@@ -29,6 +29,16 @@ Rectangle {
     readonly property real stepNs: traceState ? traceState.stepNs : 1e7
     readonly property bool playing: traceState ? traceState.playing : false
 
+    // Height the user dragged the bar to (top edge), remembered across runs.
+    readonly property int minBarHeight: 120
+    readonly property int maxBarHeight: 420
+    property int barHeight: minBarHeight
+    Component.onCompleted: barHeight = Math.max(minBarHeight, Math.min(maxBarHeight, ctl.savedBarHeight(minBarHeight)))
+    // Strip heights: the run strip takes a third of the room below the controls.
+    readonly property real stripRoom: Math.max(40, barHeight - 26 - 12 - 14)
+    readonly property real runHeight: Math.max(16, Math.round(stripRoom * 0.32))
+    readonly property int labelWidth: 112
+
     // Magnifier: steps shown before and after t.
     property int lupeSteps: 40
     readonly property int lupeBefore: Math.round(lupeSteps / 4)
@@ -41,10 +51,22 @@ Rectangle {
 
     function unitLabel(ns) {
         var a = Math.abs(ns)
+        if (a >= 3600e9) return (ns / 3600e9).toFixed(1) + " h"
+        if (a >= 120e9) return Math.round(ns / 60e9) + " min"
         if (a >= 1e9) return (ns / 1e9).toFixed(a >= 1e10 ? 1 : 2) + " s"
         if (a >= 1e6) return (ns / 1e6).toFixed(a >= 1e7 ? 0 : 1) + " ms"
         if (a >= 1e3) return (ns / 1e3).toFixed(a >= 1e4 ? 0 : 1) + " µs"
         return Math.round(ns) + " ns"
+    }
+    // Range a – b in the unit of b, with as many decimals as the span needs
+    // (e.g. "0 – 60 s", "40.90 – 41.00 ms").
+    function formatRange(a, b) {
+        var unit = 1e9, name = "s"
+        if (b < 1e6) { unit = 1e3; name = "µs" }
+        else if (b < 1e9) { unit = 1e6; name = "ms" }
+        var span = Math.max(1e-9, (b - a) / unit)
+        var d = Math.max(0, Math.min(9, 1 - Math.floor(Math.log10(span))))
+        return (a / unit).toFixed(d) + "–" + (b / unit).toFixed(d) + " " + name
     }
     // Seconds with as many decimals as the step resolves, grouped by three.
     function formatSeconds(ns) {
@@ -107,6 +129,73 @@ Rectangle {
     }
 
 
+    component Tag: Rectangle {
+        property alias text: tag_text.text
+        width: tag_text.implicitWidth + 6
+        height: Math.min(14, parent.height)
+        radius: 3
+        color: "#cc111827"
+        Text {
+            id: tag_text
+            anchors.centerIn: parent
+            color: "white"
+            font.pixelSize: 9
+        }
+    }
+
+    // Edge marks of a strip showing [fromNs, toNs) of the run: where it goes on, a fading edge
+    // with ◀ / ▶ and how much lies beyond; where the run starts / ends, a hard line with
+    // "Start" / "End" (endX = x of the end, beyond it the strip is grey).
+    component EdgeMarks: Item {
+        id: marks
+        property real fromNs: 0
+        property real toNs: 0
+        property real endX: width
+        readonly property bool moreLeft: fromNs > 0
+        readonly property bool moreRight: toNs < time_bar.lengthNs
+        clip: true
+
+        Rectangle {
+            visible: marks.moreLeft
+            width: 22
+            height: parent.height
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0; color: "#cc4d4d4d" }
+                GradientStop { position: 1; color: "#004d4d4d" }
+            }
+        }
+        Rectangle {
+            visible: marks.moreRight
+            x: parent.width - width
+            width: 22
+            height: parent.height
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0; color: "#004d4d4d" }
+                GradientStop { position: 1; color: "#cc4d4d4d" }
+            }
+        }
+        Rectangle { visible: !marks.moreLeft; x: 0; width: 2; height: parent.height; color: "#111827" }
+        Rectangle {
+            visible: !marks.moreRight
+            x: Math.min(parent.width - 2, marks.endX - 1)
+            width: 2
+            height: parent.height
+            color: "#111827"
+        }
+        Tag {
+            x: marks.moreLeft ? 2 : 4
+            anchors.verticalCenter: parent.verticalCenter
+            text: marks.moreLeft ? "◀ " + time_bar.unitLabel(marks.fromNs) : qsTr("Start")
+        }
+        Tag {
+            x: marks.moreRight ? parent.width - width - 2 : Math.max(4, Math.min(parent.width, marks.endX) - width - 4)
+            anchors.verticalCenter: parent.verticalCenter
+            text: marks.moreRight ? "+" + time_bar.unitLabel(time_bar.lengthNs - marks.toNs) + " ▶" : qsTr("End")
+        }
+    }
+
     // Explanation of the time bar, opened with the i button (above the bar).
     Popup {
         id: help_popup
@@ -132,24 +221,66 @@ Rectangle {
                        + "Example: step 10 ms, speed 5 → 50 ms of the trace per second.<br>"
                        + "<b>Events of rank N</b> jumps only to events of the rank selected in the timeline.<br>"
                        + "<b>View follows</b> the timeline turns the page when the window leaves it.<br>"
+                       + "<b>Zoom overview</b> the run strip can be zoomed (wheel) and panned (drag); the hairline above "
+                       + "it shows which part of the run you see.<br>"
                        + "<b>t = …</b> click and type a time in seconds, Enter.<br><br>"
-                       + "<b>Thin strip</b> the whole run; the frame is the timeline's view – drag it to move the view, "
-                       + "click or drag elsewhere to move t.<br>"
-                       + "<b>Wide strip</b> magnifier around t: per column how many ranks are in which state "
+                       + "<b>Whole run</b> (upper strip) the frame is the timeline's view – drag it to move the view; "
+                       + "click elsewhere to move t. The <span style='color:#f59e0b'>orange frame</span> is the part "
+                       + "the lower strip magnifies (the funnel connects both).<br>"
+                       + "<b>Zoom around t</b> (lower strip) per column how many ranks are in which state "
                        + "(green send, red receive, yellow wait, blue collective, grey compute), the selected rank on top, "
                        + "thin lines every step. Click: t to the nearest event · drag: move t · wheel: zoom. "
                        + "\u201ccoarse\u201d: details not loaded yet.<br>"
+                       + "<b>Edges</b> a fading edge with ◀ / ▶ and a time: the run goes on that far; a hard line "
+                       + "with Start / End: the run starts or ends there (grey behind it). The labels on the left "
+                       + "give each strip's range.<br>"
+                       + "<b>Size</b> drag the top edge of the bar to make it taller (remembered); double-click: default.<br>"
                        + "<b>Timeline</b> click a bar: t to its start · drag the red line or its knob: move t.<br><br>"
                        + "<b>Keys</b> Space play/pause · ←/→ step · Shift+←/→ event · Home/End.<br>"
                        + "While playing, \u201cLoading details…\u201d means playback waits for the data of the next window.")
+
         }
+    }
+
+    // Grab handle on the top edge: drag up / down to make the bar (and both strips) taller.
+    Rectangle {
+        id: resize_handle
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        height: 6
+        z: 3
+        color: resize_mouse.containsMouse || resize_mouse.pressed ? "#00FF00" : "#3a3a3a"
+        opacity: resize_mouse.containsMouse || resize_mouse.pressed ? 0.8 : 1
+        Rectangle { anchors.centerIn: parent; width: 36; height: 2; radius: 1; color: "#9ca3af" }
+        MouseArea {
+            id: resize_mouse
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.SizeVerCursor
+            preventStealing: true
+            property real pressY: 0
+            property int pressHeight: 0
+            onPressed: (mouse) => { pressY = mapToItem(null, 0, mouse.y).y; pressHeight = time_bar.barHeight }
+            onPositionChanged: (mouse) => {
+                if (!pressed)
+                    return
+                var dy = mapToItem(null, 0, mouse.y).y - pressY
+                time_bar.barHeight = Math.max(time_bar.minBarHeight, Math.min(time_bar.maxBarHeight, pressHeight - dy))
+            }
+            onReleased: ctl.saveBarHeight(time_bar.barHeight)
+            onDoubleClicked: { time_bar.barHeight = time_bar.minBarHeight; ctl.saveBarHeight(time_bar.barHeight) }
+        }
+        ToolTip.visible: resize_mouse.containsMouse && !resize_mouse.pressed
+        ToolTip.delay: 500
+        ToolTip.text: qsTr("Drag to resize the time bar · double-click: default height")
     }
 
     ColumnLayout {
         anchors.fill: parent
         anchors.leftMargin: 6
         anchors.rightMargin: 6
-        anchors.topMargin: 3
+        anchors.topMargin: 8
         anchors.bottomMargin: 4
         spacing: 3
 
@@ -231,7 +362,7 @@ Rectangle {
             }
             Text {
                 // What playback covers per real second, e.g. "= 50 ms/s".
-                text: "= " + time_bar.unitLabel(speed_box.value * time_bar.stepNs) + qsTr(" per s")
+                text: "(" + time_bar.unitLabel(speed_box.value * time_bar.stepNs) + qsTr("/s of trace)")
                 color: "#9ca3af"
                 font.pixelSize: 11
             }
@@ -239,7 +370,10 @@ Rectangle {
             CheckBox {
                 id: rank_only_box
                 enabled: time_bar.traceState && time_bar.traceState.selectedRank >= 0
-                text: enabled ? qsTr("Events of rank %1").arg(time_bar.traceState.selectedRank) : qsTr("Events of selected rank")
+                text: enabled ? qsTr("Rank %1 only").arg(time_bar.traceState.selectedRank) : qsTr("Rank only")
+                ToolTip.visible: hovered
+                ToolTip.delay: 500
+                ToolTip.text: qsTr("Event jumps use only the events of the rank selected in the timeline")
                 checked: false
                 palette.windowText: "white"
                 Layout.leftMargin: 6
@@ -252,6 +386,15 @@ Rectangle {
                 ToolTip.visible: hovered
                 ToolTip.delay: 500
                 ToolTip.text: qsTr("The timeline view turns the page when the window leaves it")
+            }
+            CheckBox {
+                id: zoom_box
+                text: qsTr("Zoom overview")
+                checked: false
+                palette.windowText: "white"
+                ToolTip.visible: hovered
+                ToolTip.delay: 500
+                ToolTip.text: qsTr("Wheel over the run strip zooms it, dragging pans it; off: the whole run")
             }
 
             Item { Layout.fillWidth: true }
@@ -277,7 +420,7 @@ Rectangle {
 
             // t, editable: click, type seconds and press Enter (Esc cancels).
             Rectangle {
-                Layout.preferredWidth: 178
+                Layout.preferredWidth: 150
                 Layout.preferredHeight: 24
                 radius: 3
                 color: "#333333"
@@ -335,90 +478,205 @@ Rectangle {
             }
         }
 
-        // Whole run.
-        TraceRunStripItem {
-            id: run_strip
-            Layout.fillWidth: true
-            Layout.preferredHeight: 16
-            model: time_bar.model
-            viewStartNs: time_bar.traceState ? time_bar.traceState.viewStartNs : 0
-            viewEndNs: time_bar.traceState ? time_bar.traceState.viewEndNs : 0
-            cursorNs: time_bar.cursorNs
-            cursorWidthNs: time_bar.stepNs
-            onSeekRequested: (ns) => ctl.seek(ns)
-            onViewMoved: (startNs, endNs) => {
-                if (!time_bar.traceState)
-                    return
-                if (time_bar.loadCursorDetail) {
-                    time_bar.traceState.viewStartNs = startNs
-                    time_bar.traceState.viewEndNs = endNs
-                }
-                time_bar.traceState.viewRequested(startNs, endNs)
-            }
-            ToolTip.visible: hoverNs >= 0
-            ToolTip.text: time_bar.formatSeconds(hoverNs) + qsTr(" · click: t here · drag the frame: move the view")
-            ToolTip.delay: 300
-        }
-
-        // Magnifier around t.
-        Item {
+        // Strips: label column (name + shown range) left, strip right.
+        GridLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
+            columns: 2
+            columnSpacing: 6
+            rowSpacing: 0
 
-            TraceLupeItem {
-                id: lupe
-                anchors.fill: parent
-                readonly property var range: {
-                    var len = time_bar.lengthNs, step = Math.max(1, time_bar.stepNs)
-                    var span = Math.max(1000, step * time_bar.lupeSteps)
-                    var from = Math.max(0, Math.min(time_bar.cursorNs, Math.max(0, len - 1)) - step * time_bar.lupeBefore)
-                    if (len > 0 && span < len)
-                        from = Math.min(from, len - span)
-                    else
-                        from = 0
-                    return {from: Math.round(from), to: Math.round(from + span)}
+            // Whole run (or its zoomed part).
+            Column {
+                Layout.preferredWidth: time_bar.labelWidth
+                Layout.alignment: Qt.AlignTop
+                Text {
+                    text: run_strip.zoomable && (run_strip.rangeFromNs > 0 || run_strip.rangeToNs < time_bar.lengthNs)
+                          ? qsTr("Run (zoomed)") : qsTr("Whole run")
+                    color: "white"
+                    font.pixelSize: 11
+                    font.bold: true
                 }
-                model: time_bar.model
-                fromNs: range.from
-                toNs: range.to
-                cursorNs: time_bar.cursorNs
-                cursorWidthNs: time_bar.stepNs
-                selectedRank: time_bar.traceState ? time_bar.traceState.selectedRank : -1
-                onSeekRequested: (ns) => ctl.seek(ns)
-                onZoomRequested: (steps) => {
-                    var n = time_bar.lupeSteps
-                    for (var i = 0; i < Math.abs(steps); ++i)
-                        n = steps > 0 ? Math.round(n / 1.5) : Math.round(n * 1.5)
-                    time_bar.lupeSteps = Math.max(8, Math.min(2000, n))
+                Text {
+                    text: time_bar.formatRange(run_strip.rangeFromNs, run_strip.rangeToNs)
+                    color: "#d1d5db"
+                    font.pixelSize: 10
+                    font.family: "Menlo"
                 }
             }
-            // Range labels and data quality over the magnifier's corners.
-            Text {
-                anchors.left: parent.left
-                anchors.bottom: parent.bottom
-                anchors.margins: 2
-                color: "#111827"
-                font.pixelSize: 10
-                text: time_bar.formatSeconds(lupe.fromNs)
+            Item {
+                Layout.fillWidth: true
+                Layout.preferredHeight: time_bar.runHeight + (zoom_box.checked ? 5 : 0)
+
+                // Zoomed: hairline over the whole run with the shown part and t.
+                Item {
+                    id: mini_line
+                    visible: zoom_box.checked
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    height: 4
+                    Rectangle { anchors.verticalCenter: parent.verticalCenter; width: parent.width; height: 1; color: "#9ca3af" }
+                    Rectangle {
+                        readonly property real len: Math.max(1, time_bar.lengthNs)
+                        x: run_strip.rangeFromNs / len * parent.width
+                        width: Math.max(3, (run_strip.rangeToNs - run_strip.rangeFromNs) / len * parent.width)
+                        height: parent.height
+                        color: "#e5e7eb"
+                    }
+                    Rectangle {
+                        x: time_bar.cursorNs / Math.max(1, time_bar.lengthNs) * parent.width - 1
+                        width: 2
+                        height: parent.height
+                        color: "#ff0000"
+                    }
+                }
+
+                TraceRunStripItem {
+                    id: run_strip
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    height: time_bar.runHeight
+                    model: time_bar.model
+                    zoomable: zoom_box.checked
+                    viewStartNs: time_bar.traceState ? time_bar.traceState.viewStartNs : 0
+                    viewEndNs: time_bar.traceState ? time_bar.traceState.viewEndNs : 0
+                    cursorNs: time_bar.cursorNs
+                    cursorWidthNs: time_bar.stepNs
+                    lupeFromNs: lupe.fromNs
+                    lupeToNs: lupe.toNs
+                    onSeekRequested: (ns) => ctl.seek(ns)
+                    onViewMoved: (startNs, endNs) => {
+                        if (!time_bar.traceState)
+                            return
+                        if (time_bar.loadCursorDetail) {
+                            time_bar.traceState.viewStartNs = startNs
+                            time_bar.traceState.viewEndNs = endNs
+                        }
+                        time_bar.traceState.viewRequested(startNs, endNs)
+                    }
+                    ToolTip.visible: hoverNs >= 0
+                    ToolTip.text: time_bar.formatSeconds(hoverNs)
+                                  + (zoomable ? qsTr(" · click: t here · drag: pan · wheel: zoom · drag the frame: move the view")
+                                              : qsTr(" · click: t here · drag the frame: move the view"))
+                    ToolTip.delay: 300
+
+                    EdgeMarks {
+                        anchors.fill: parent
+                        fromNs: run_strip.rangeFromNs
+                        toNs: run_strip.rangeToNs
+                        endX: run_strip.width
+                    }
+                }
             }
-            Text {
-                anchors.right: parent.right
-                anchors.bottom: parent.bottom
-                anchors.margins: 2
-                color: "#111827"
-                font.pixelSize: 10
-                text: (lupe.exact ? "" : qsTr("coarse · ")) + time_bar.formatSeconds(lupe.toNs)
+
+            // Funnel from the magnifier's frame in the run strip to the magnifier.
+            Item { Layout.preferredWidth: time_bar.labelWidth; Layout.preferredHeight: 12 }
+            Canvas {
+                id: funnel
+                Layout.fillWidth: true
+                Layout.preferredHeight: 12
+                property real x0: run_strip.lupeX0()
+                property real x1: run_strip.lupeX1()
+                onX0Changed: requestPaint()
+                onX1Changed: requestPaint()
+                onWidthChanged: requestPaint()
+                Connections {
+                    target: run_strip
+                    function onLupeChanged() { funnel.x0 = run_strip.lupeX0(); funnel.x1 = run_strip.lupeX1() }
+                    function onRangeChanged() { funnel.x0 = run_strip.lupeX0(); funnel.x1 = run_strip.lupeX1() }
+                    function onWidthChanged() { funnel.x0 = run_strip.lupeX0(); funnel.x1 = run_strip.lupeX1() }
+                }
+                onPaint: {
+                    var c = getContext("2d")
+                    c.reset()
+                    var a = Math.max(-width, Math.min(2 * width, x0)), b = Math.max(-width, Math.min(2 * width, x1))
+                    c.fillStyle = "rgba(245, 158, 11, 0.35)"
+                    c.strokeStyle = "#f59e0b"
+                    c.lineWidth = 1
+                    c.beginPath()
+                    c.moveTo(a, 0); c.lineTo(b, 0); c.lineTo(width, height); c.lineTo(0, height); c.closePath()
+                    c.fill()
+                    c.beginPath()
+                    c.moveTo(a, 0); c.lineTo(0, height)
+                    c.moveTo(b, 0); c.lineTo(width, height)
+                    c.stroke()
+                }
             }
-            Text {
-                visible: lupe.hoverNs >= 0
-                x: Math.min(parent.width - width - 2, Math.max(2, lupe.xOf(lupe.hoverNs) + 4))
-                anchors.top: parent.top
-                anchors.topMargin: 1
-                color: "#111827"
-                font.pixelSize: 10
-                text: time_bar.formatSeconds(lupe.hoverNs)
+
+            // Magnifier around t.
+            Column {
+                Layout.preferredWidth: time_bar.labelWidth
+                Layout.alignment: Qt.AlignTop
+                Text {
+                    text: qsTr("Zoom around t")
+                    color: "#f59e0b"
+                    font.pixelSize: 11
+                    font.bold: true
+                }
+                Text {
+                    text: time_bar.formatRange(lupe.fromNs, Math.min(lupe.toNs, Math.max(lupe.fromNs, time_bar.lengthNs)))
+                    color: "#d1d5db"
+                    font.pixelSize: 10
+                    font.family: "Menlo"
+                }
+                Text {
+                    text: (lupe.exact ? qsTr("exact") : qsTr("coarse (loading…)"))
+                    color: lupe.exact ? "#9ca3af" : "#ffd166"
+                    font.pixelSize: 10
+                }
             }
-            ToolTip.visible: false
+            Item {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.minimumHeight: 24
+
+                TraceLupeItem {
+                    id: lupe
+                    anchors.fill: parent
+                    readonly property var range: {
+                        var len = time_bar.lengthNs, step = Math.max(1, time_bar.stepNs)
+                        var span = Math.max(1000, step * time_bar.lupeSteps)
+                        var from = Math.max(0, Math.min(time_bar.cursorNs, Math.max(0, len - 1)) - step * time_bar.lupeBefore)
+                        if (len > 0 && span < len)
+                            from = Math.min(from, len - span)
+                        else
+                            from = 0
+                        return {from: Math.round(from), to: Math.round(from + span)}
+                    }
+                    model: time_bar.model
+                    fromNs: range.from
+                    toNs: range.to
+                    cursorNs: time_bar.cursorNs
+                    cursorWidthNs: time_bar.stepNs
+                    selectedRank: time_bar.traceState ? time_bar.traceState.selectedRank : -1
+                    onSeekRequested: (ns) => ctl.seek(ns)
+                    onZoomRequested: (steps) => {
+                        var n = time_bar.lupeSteps
+                        for (var i = 0; i < Math.abs(steps); ++i)
+                            n = steps > 0 ? Math.round(n / 1.5) : Math.round(n * 1.5)
+                        time_bar.lupeSteps = Math.max(8, Math.min(2000, n))
+                    }
+                }
+                EdgeMarks {
+                    anchors.fill: parent
+                    fromNs: lupe.fromNs
+                    toNs: Math.min(lupe.toNs, time_bar.lengthNs)
+                    endX: lupe.toNs > lupe.fromNs
+                          ? (Math.min(lupe.toNs, time_bar.lengthNs) - lupe.fromNs) / (lupe.toNs - lupe.fromNs) * lupe.width
+                          : lupe.width
+                }
+                Text {
+                    visible: lupe.hoverNs >= 0
+                    x: Math.min(parent.width - width - 2, Math.max(2, lupe.xOf(lupe.hoverNs) + 4))
+                    anchors.top: parent.top
+                    anchors.topMargin: 1
+                    color: "#111827"
+                    font.pixelSize: 10
+                    text: time_bar.formatSeconds(lupe.hoverNs)
+                }
+            }
         }
     }
 }

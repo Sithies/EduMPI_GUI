@@ -236,7 +236,7 @@ Window {
                 left: parent.left
                 right: options_analysis.left
                 top: slurmnotifier.bottom
-                bottom: bottom_main.top
+                bottom: trace_time_bar_loader.active ? trace_time_bar_loader.top : bottom_main.top
             }
             width: run_analysis_win.width - options_analysis.width
         }
@@ -284,7 +284,7 @@ Window {
         Sidebar_Trace{
             id: options_analysis
             anchors.right: parent.right
-            height: parent.height - bottom_main.height
+            height: parent.height - (trace_time_bar_loader.active ? trace_time_bar_loader.height : bottom_main.height)
             anchors.top: parent.top
         }
         Bottom_Bar{
@@ -316,10 +316,11 @@ Window {
         // only in trace builds: loaded from a separate file and only when there is a timeline.
         Loader {
             id: trace_time_bar_loader
-            x: bottom_main.x
-            y: bottom_main.y
+            anchors.left: parent.left
+            anchors.bottom: parent.bottom
             width: bottom_main.width
-            height: bottom_main.height
+            // The bar sets its own height (resizable by its top edge).
+            height: item ? item.barHeight : bottom_main.height
             active: nodesList !== null && nodesList.timeline !== null
             visible: active
             source: "/TraceTimeBar.qml"

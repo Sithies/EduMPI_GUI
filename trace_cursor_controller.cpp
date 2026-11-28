@@ -1,5 +1,6 @@
 #include "trace_cursor_controller.h"
 
+#include <QSettings>
 #include <QVariant>
 
 #include <algorithm>
@@ -389,4 +390,18 @@ void TraceCursorController::checkPendingJump()
         m_pendingJump = 0;
         setWaiting(false);
     }
+}
+
+int TraceCursorController::savedBarHeight(int fallback)
+{
+    const QSettings settings(QStringLiteral("EduMPI"), QStringLiteral("EduMPI_GUI"));
+    bool ok = false;
+    const int h = settings.value(QStringLiteral("trace/timeBarHeight")).toInt(&ok);
+    return ok && h > 0 ? h : fallback;
+}
+
+void TraceCursorController::saveBarHeight(int height)
+{
+    QSettings settings(QStringLiteral("EduMPI"), QStringLiteral("EduMPI_GUI"));
+    settings.setValue(QStringLiteral("trace/timeBarHeight"), height);
 }

@@ -318,6 +318,48 @@ private slots:
         QCOMPARE(QColor(withRank.pixel(600, 20)).name(), QStringLiteral("#ff0000"));
     }
 
+    void runStripZoomsPansAndFramesTheLupe()
+    {
+        TraceTimelineModel model;
+        model.addSnapshot({build(m_ring4)});
+        const qint64 len = model.traceLengthNs();
+        TraceRunStripItem strip;
+        strip.setModel(&model);
+        strip.setWidth(1000);
+        strip.setHeight(20);
+        QCOMPARE(strip.rangeFromNs(), qint64(0));
+        QCOMPARE(strip.rangeToNs(), len);
+        strip.zoomAt(500, 0.5); // not zoomable: nothing
+        QCOMPARE(strip.rangeToNs(), len);
+        strip.setZoomable(true);
+        strip.zoomAt(500, 0.5);
+        QVERIFY(qAbs(strip.rangeFromNs() - len / 4) <= 1);
+        QVERIFY(qAbs(strip.rangeToNs() - 3 * len / 4) <= 1);
+        strip.panBy(-2000); // far left: clamped at 0
+        QCOMPARE(strip.rangeFromNs(), qint64(0));
+        // Zoomable: a click seeks on release, a drag pans.
+        QSignalSpy seeks(&strip, &TraceRunStripItem::seekRequested);
+        strip.pressAt(800);
+        QCOMPARE(seeks.count(), 0);
+        strip.release();
+        QCOMPARE(seeks.count(), 1);
+        const qint64 before = strip.rangeFromNs();
+        strip.pressAt(800);
+        strip.dragTo(700);
+        strip.release();
+        QCOMPARE(seeks.count(), 1);
+        QVERIFY(strip.rangeFromNs() > before);
+        // Lupe frame at least kMinLupePx wide, centred.
+        strip.setZoomable(false);
+        QCOMPARE(strip.rangeToNs(), len);
+        strip.setLupeFromNs(len / 2);
+        strip.setLupeToNs(len / 2 + len / 10000);
+        QVERIFY(strip.lupeX1() - strip.lupeX0() >= TraceRunStripItem::kMinLupePx - 0.01);
+        QVERIFY(qAbs((strip.lupeX0() + strip.lupeX1()) / 2 - 500) < 1);
+        const QImage img = render(strip);
+        QCOMPARE(QColor(img.pixel(int(strip.lupeX0()) + 1, 10)).name(), QStringLiteral("#f59e0b"));
+    }
+
     // The real TraceTimeBar.qml builds and its buttons drive the shared state.
     void timeBarQmlLoads()
     {
@@ -333,12 +375,12 @@ private slots:
         engine.rootContext()->setContextProperty(QStringLiteral("tlModel"), &model);
         engine.rootContext()->setContextProperty(QStringLiteral("tlState"), state.get());
         QQmlComponent c(&engine);
-        c.setData("import QtQuick\nTraceTimeBar { width: 1200; height: 95; model: tlModel; traceState: tlState }\n",
+        c.setData("import QtQuick\nTraceTimeBar { width: 1440; height: barHeight; model: tlModel; traceState: tlState }\n",
                   QUrl::fromLocalFile(QFileInfo(qmlFile).absolutePath() + QStringLiteral("/__time_bar_test.qml")));
         std::unique_ptr<QObject> obj(c.create());
         QVERIFY2(obj, qPrintable(c.errorString()));
         QQuickWindow win;
-        win.resize(1200, 95);
+        win.resize(1440, 180);
         auto *rootItem = qobject_cast<QQuickItem *>(obj.get());
         rootItem->setParentItem(win.contentItem());
         win.show();
@@ -358,7 +400,11 @@ private slots:
         QVERIFY(lupe);
         QVERIFY(lupe->fromNs() <= 100 * kMs && lupe->toNs() > 100 * kMs);
         QCOMPARE(lupe->toNs() - lupe->fromNs(), 400 * kMs); // 40 steps of 10 ms
-        QVERIFY(win.grabWindow().width() > 0);
+        const QImage shot = win.grabWindow();
+        QVERIFY(shot.width() > 0);
+        // TIMEBAR_SNAPSHOT=<file.png>: save the rendered bar (for looking at the design).
+        if (qEnvironmentVariableIsSet("TIMEBAR_SNAPSHOT"))
+            shot.save(qEnvironmentVariable("TIMEBAR_SNAPSHOT"));
     }
 };
 

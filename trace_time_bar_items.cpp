@@ -34,6 +34,8 @@ const QColor kFrame(0x11, 0x18, 0x27);
 const QColor kOutsideView(0x00, 0x00, 0x00, 0x38);
 const QColor kGrid(0x11, 0x18, 0x27, 0x50);
 const QColor kHover(0x11, 0x18, 0x27, 0xa0);
+const QColor kLupeFrame(0xf5, 0x9e, 0x0b); // the magnifier's range, also its funnel in QML
+const QColor kBeyondEnd(0x9c, 0xa3, 0xaf);
 
 // Stack order of the magnifier, bottom up: MPI states first so they stand out, Compute on top.
 constexpr std::array<Category, kCategoryCount> kStackOrder = {
@@ -80,12 +82,14 @@ void TraceRunStripItem::setModel(QObject *model)
             const auto o = m_model ? m_model->overview() : nullptr;
             if (o.get() != m_cacheStore) {
                 m_cache = {};
+                emit rangeChanged(); // the trace length may have changed
                 update();
             }
         });
     }
     m_cache = {};
     emit modelChanged();
+    emit rangeChanged();
     update();
 }
 
@@ -126,41 +130,165 @@ void TraceRunStripItem::setCursorWidthNs(qint64 ns)
     update();
 }
 
+void TraceRunStripItem::setLupeFromNs(qint64 ns)
+{
+    if (ns == m_lupeFrom)
+        return;
+    m_lupeFrom = ns;
+    emit lupeChanged();
+    update();
+}
+
+void TraceRunStripItem::setLupeToNs(qint64 ns)
+{
+    if (ns == m_lupeTo)
+        return;
+    m_lupeTo = ns;
+    emit lupeChanged();
+    update();
+}
+
+void TraceRunStripItem::setZoomable(bool on)
+{
+    if (on == m_zoomable)
+        return;
+    m_zoomable = on;
+    if (!on)
+        m_rangeFrom = m_rangeTo = 0;
+    m_cache = {};
+    emit zoomableChanged();
+    emit rangeChanged();
+    update();
+}
+
 qint64 TraceRunStripItem::traceLength() const
 {
     return m_model ? m_model->traceLengthNs() : 0;
 }
 
-qint64 TraceRunStripItem::nsAt(qreal x) const
+qint64 TraceRunStripItem::rangeFromNs() const
 {
-    const qint64 len = traceLength();
-    if (len <= 0 || width() <= 0)
-        return 0;
-    return std::clamp<qint64>(qint64(std::llround(x / width() * double(len))), 0, len);
+    return m_zoomable && m_rangeTo > m_rangeFrom ? m_rangeFrom : 0;
 }
 
-qreal TraceRunStripItem::xOf(qint64 ns) const
+qint64 TraceRunStripItem::rangeToNs() const
 {
-    const qint64 len = traceLength();
-    return len > 0 ? qreal(double(ns) / double(len) * width()) : 0;
+    return m_zoomable && m_rangeTo > m_rangeFrom ? m_rangeTo : traceLength();
 }
 
-void TraceRunStripItem::pressAt(qreal x)
+void TraceRunStripItem::setRange(qint64 from, qint64 to)
 {
     const qint64 len = traceLength();
     if (len <= 0)
         return;
+    qint64 span = std::clamp<qint64>(to - from, std::min(kMinRangeNs, len), len);
+    from = std::clamp<qint64>(from, 0, len - span);
+    if (span >= len) {
+        from = 0;
+        span = 0; // whole run
+    }
+    const qint64 newTo = span > 0 ? from + span : 0;
+    if (from == m_rangeFrom && newTo == m_rangeTo)
+        return;
+    m_rangeFrom = span > 0 ? from : 0;
+    m_rangeTo = newTo;
+    m_cache = {};
+    emit rangeChanged();
+    update();
+}
+
+void TraceRunStripItem::zoomAt(qreal x, double factor)
+{
+    if (!m_zoomable || width() <= 0 || !(factor > 0))
+        return;
+    const qint64 a = rangeFromNs();
+    const qint64 b = rangeToNs();
+    const double frac = std::clamp<double>(x / width(), 0, 1);
+    const double pivot = double(a) + frac * double(b - a);
+    const double span = double(b - a) * factor;
+    setRange(qint64(std::llround(pivot - frac * span)), qint64(std::llround(pivot + (1 - frac) * span)));
+}
+
+void TraceRunStripItem::panBy(qreal dx)
+{
+    if (!m_zoomable || width() <= 0)
+        return;
+    const qint64 a = rangeFromNs();
+    const qint64 b = rangeToNs();
+    const qint64 shift = qint64(std::llround(dx / width() * double(b - a)));
+    setRange(a + shift, b + shift);
+}
+
+void TraceRunStripItem::showWholeRun()
+{
+    m_rangeFrom = m_rangeTo = 0;
+    m_cache = {};
+    emit rangeChanged();
+    update();
+}
+
+qint64 TraceRunStripItem::nsAt(qreal x) const
+{
+    const qint64 a = rangeFromNs();
+    const qint64 b = rangeToNs();
+    if (b <= a || width() <= 0)
+        return a;
+    return std::clamp<qint64>(a + qint64(std::llround(x / width() * double(b - a))), a, b);
+}
+
+qreal TraceRunStripItem::xOf(qint64 ns) const
+{
+    const qint64 a = rangeFromNs();
+    const qint64 b = rangeToNs();
+    return b > a ? qreal(double(ns - a) / double(b - a) * width()) : 0;
+}
+
+qreal TraceRunStripItem::lupeX0() const
+{
+    const qreal x0 = xOf(m_lupeFrom);
+    const qreal x1 = xOf(m_lupeTo);
+    return x1 - x0 >= kMinLupePx ? x0 : (x0 + x1) / 2 - kMinLupePx / 2.0;
+}
+
+qreal TraceRunStripItem::lupeX1() const
+{
+    const qreal x0 = xOf(m_lupeFrom);
+    const qreal x1 = xOf(m_lupeTo);
+    return x1 - x0 >= kMinLupePx ? x1 : (x0 + x1) / 2 + kMinLupePx / 2.0;
+}
+
+bool TraceRunStripItem::onViewFrame(qreal x) const
+{
+    const qint64 len = traceLength();
+    if (m_viewEnd <= m_viewStart || (m_viewStart <= 0 && m_viewEnd >= len))
+        return false;
     const qreal x0 = xOf(m_viewStart);
     const qreal x1 = xOf(m_viewEnd);
-    const bool partial = m_viewEnd > m_viewStart && (m_viewStart > 0 || m_viewEnd < len);
-    // The frame is grabbable with a few pixels of slack (it may be thinner than a finger).
-    if (partial && x >= x0 - 3 && x <= std::max(x1, x0 + 6) + 3) {
+    // Grabbable with a few pixels of slack (the frame may be thinner than a finger).
+    return x >= x0 - 3 && x <= std::max(x1, x0 + 6) + 3;
+}
+
+qint64 TraceRunStripItem::seekNsAt(qreal x) const
+{
+    return std::min(nsAt(x), std::max<qint64>(0, traceLength() - 1));
+}
+
+void TraceRunStripItem::pressAt(qreal x)
+{
+    if (traceLength() <= 0)
+        return;
+    m_pressX = m_lastX = x;
+    if (onViewFrame(x)) {
         m_drag = Drag::View;
         m_dragOffset = nsAt(x) - m_viewStart;
         return;
     }
+    if (m_zoomable) {
+        m_drag = Drag::PendingSeek; // a click seeks, a drag pans
+        return;
+    }
     m_drag = Drag::Seek;
-    emit seekRequested(std::min(nsAt(x), std::max<qint64>(0, len - 1)));
+    emit seekRequested(seekNsAt(x));
 }
 
 void TraceRunStripItem::dragTo(qreal x)
@@ -168,18 +296,25 @@ void TraceRunStripItem::dragTo(qreal x)
     const qint64 len = traceLength();
     if (len <= 0)
         return;
+    if (m_drag == Drag::PendingSeek && std::abs(x - m_pressX) > 3)
+        m_drag = Drag::Pan;
     if (m_drag == Drag::Seek) {
-        emit seekRequested(std::min(nsAt(x), std::max<qint64>(0, len - 1)));
+        emit seekRequested(seekNsAt(x));
+    } else if (m_drag == Drag::Pan) {
+        panBy(m_lastX - x);
     } else if (m_drag == Drag::View) {
         const qint64 span = std::clamp<qint64>(m_viewEnd - m_viewStart, 1, len);
         const qint64 start = std::clamp<qint64>(nsAt(x) - m_dragOffset, 0, len - span);
         if (start != m_viewStart)
             emit viewMoved(start, start + span);
     }
+    m_lastX = x;
 }
 
 void TraceRunStripItem::release()
 {
+    if (m_drag == Drag::PendingSeek)
+        emit seekRequested(seekNsAt(m_pressX));
     m_drag = Drag::None;
 }
 
@@ -204,17 +339,30 @@ void TraceRunStripItem::mouseReleaseEvent(QMouseEvent *event)
 
 void TraceRunStripItem::hoverMoveEvent(QHoverEvent *event)
 {
-    setHover(nsAt(event->position().x()));
     const qreal x = event->position().x();
-    const bool onFrame = m_viewEnd > m_viewStart && x >= xOf(m_viewStart) - 3
-        && x <= std::max(xOf(m_viewEnd), xOf(m_viewStart) + 6) + 3
-        && (m_viewStart > 0 || m_viewEnd < traceLength());
-    setCursor(onFrame ? Qt::OpenHandCursor : Qt::PointingHandCursor);
+    setHover(nsAt(x));
+    setCursor(onViewFrame(x) ? Qt::OpenHandCursor : Qt::PointingHandCursor);
 }
 
 void TraceRunStripItem::hoverLeaveEvent(QHoverEvent *)
 {
     setHover(-1);
+}
+
+void TraceRunStripItem::wheelEvent(QWheelEvent *event)
+{
+    if (!m_zoomable) {
+        event->ignore();
+        return;
+    }
+    const QPoint d = event->angleDelta();
+    if (std::abs(d.x()) > std::abs(d.y())) {
+        const qreal px = event->pixelDelta().x() != 0 ? event->pixelDelta().x() : d.x() / 3.0;
+        panBy(-px);
+    } else if (d.y() != 0) {
+        zoomAt(event->position().x(), std::pow(0.85, d.y() / 120.0));
+    }
+    event->accept();
 }
 
 void TraceRunStripItem::setHover(qint64 ns)
@@ -239,24 +387,38 @@ void TraceRunStripItem::rebuildCache()
     const int h = int(height());
     const auto overview = m_model ? m_model->overview() : nullptr;
     m_cacheStore = overview.get();
+    m_cacheFrom = rangeFromNs();
+    m_cacheTo = rangeToNs();
     m_cache = QImage(std::max(1, w), std::max(1, h), QImage::Format_RGB32);
     m_cache.fill(kCategoryColors[int(Category::Compute)]);
-    if (!overview || w <= 0 || h <= 0)
+    if (!overview || w <= 0 || h <= 0 || m_cacheTo <= m_cacheFrom)
         return;
     const trace::Pyramid &p = overview->pyramid;
-    if (p.levels <= 0 || p.data.isEmpty())
+    if (p.levels <= 0 || p.data.isEmpty() || p.traceLengthNs <= 0)
         return;
-    // All ranks combined per column from level 0: summed category shares, Compute = rest; the
-    // largest wins (ties go to the MPI category). Built once per overview and size.
-    const int bins = p.binsPerLevel[0];
-    const QVector<QVector<quint16>> &level = p.data[0];
+    // Level whose bins are the widest still <= the column width (the finest if all are wider).
+    const double colNs = double(m_cacheTo - m_cacheFrom) / w;
+    int level = p.levels - 1;
+    for (int k = 0; k < p.levels; ++k) {
+        if (double(p.traceLengthNs) / p.binsPerLevel[k] <= colNs) {
+            level = k;
+            break;
+        }
+    }
+    const int bins = p.binsPerLevel[level];
+    const double binNs = double(p.traceLengthNs) / bins;
+    const QVector<QVector<quint16>> &data = p.data[level];
+    // All ranks combined per column: summed category shares, Compute = rest; the largest wins
+    // (ties go to the MPI category); the MPI share sets the bar height, so busy and quiet phases
+    // differ at a glance.
     QPainter painter(&m_cache);
     for (int x = 0; x < w; ++x) {
-        const int b0 = std::min(bins - 1, int(double(x) * bins / w));
-        const int b1 = std::max(b0 + 1, std::min(bins, int(std::ceil(double(x + 1) * bins / w))));
+        const double t0 = double(m_cacheFrom) + x * colNs;
+        const int b0 = std::clamp(int(t0 / binNs), 0, bins - 1);
+        const int b1 = std::clamp(int(std::ceil((t0 + colNs) / binNs)), b0 + 1, bins);
         double share[kCategoryCount] = {};
         double total = 0;
-        for (const QVector<quint16> &row : level) {
+        for (const QVector<quint16> &row : data) {
             if (row.size() < bins * kCategoryCount)
                 continue;
             for (int b = b0; b < b1; ++b) {
@@ -274,9 +436,8 @@ void TraceRunStripItem::rebuildCache()
         for (int c = 1; c < kCategoryCount; ++c)
             if (share[c] >= share[cat])
                 cat = c;
-        // MPI share as bar height, so busy and quiet phases differ at a glance.
         const double mpiShare = total > 0 ? std::clamp(mpi / total, 0.0, 1.0) : 0;
-        const int barH = cat == 0 ? h : std::max(int(std::ceil(h * 0.35)), int(std::lround(h * (0.35 + 0.65 * mpiShare))));
+        const int barH = std::max(int(std::ceil(h * 0.35)), int(std::lround(h * (0.35 + 0.65 * mpiShare))));
         if (cat != 0)
             painter.fillRect(QRect(x, h - barH, 1, barH), kCategoryColors[cat]);
     }
@@ -286,7 +447,8 @@ void TraceRunStripItem::paint(QPainter *painter)
 {
     const qreal w = width();
     const qreal h = height();
-    if (m_cache.isNull() || m_cache.width() != int(w) || m_cache.height() != int(h))
+    if (m_cache.isNull() || m_cache.width() != std::max(1, int(w)) || m_cache.height() != std::max(1, int(h))
+        || m_cacheFrom != rangeFromNs() || m_cacheTo != rangeToNs())
         rebuildCache();
     painter->drawImage(0, 0, m_cache);
     const qint64 len = traceLength();
@@ -295,13 +457,21 @@ void TraceRunStripItem::paint(QPainter *painter)
 
     // Outside the timeline's view dimmed, the view framed.
     if (m_viewEnd > m_viewStart) {
-        const qreal x0 = xOf(std::clamp<qint64>(m_viewStart, 0, len));
-        const qreal x1 = std::max(x0 + 2, xOf(std::clamp<qint64>(m_viewEnd, 0, len)));
-        painter->fillRect(QRectF(0, 0, x0, h), kOutsideView);
-        painter->fillRect(QRectF(x1, 0, w - x1, h), kOutsideView);
+        const qreal x0 = std::clamp<qreal>(xOf(m_viewStart), -4, w + 4);
+        const qreal x1 = std::clamp<qreal>(std::max(xOf(m_viewStart) + 2, xOf(m_viewEnd)), -4, w + 4);
+        painter->fillRect(QRectF(0, 0, std::max<qreal>(0, x0), h), kOutsideView);
+        painter->fillRect(QRectF(x1, 0, std::max<qreal>(0, w - x1), h), kOutsideView);
         painter->setPen(QPen(kFrame, 2));
         painter->setBrush(Qt::NoBrush);
         painter->drawRect(QRectF(x0 + 1, 1, std::max<qreal>(0, x1 - x0 - 2), h - 2));
+    }
+    // Magnifier range, at least kMinLupePx wide.
+    if (m_lupeTo > m_lupeFrom) {
+        painter->setPen(QPen(kLupeFrame, 2));
+        painter->setBrush(Qt::NoBrush);
+        const qreal a = lupeX0();
+        const qreal b = lupeX1();
+        painter->drawRect(QRectF(a + 1, 1, std::max<qreal>(2, b - a - 2), h - 2));
     }
     if (m_cursor >= 0)
         drawCursor(painter, xOf(m_cursor), xOf(std::min(len, m_cursor + m_cursorWidth)), h, w);
@@ -566,8 +736,12 @@ void TraceLupeItem::paint(QPainter *painter)
             }
         }
     }
+    const qint64 traceLen = m_model ? m_model->traceLengthNs() : 0;
+    // Beyond the trace end (range longer than the run): grey.
+    if (traceLen > 0 && m_to > traceLen)
+        painter->fillRect(QRectF(xOf(traceLen), 0, w - xOf(traceLen), h), kBeyondEnd);
     if (m_cursor >= 0) {
-        const qint64 len = m_model ? m_model->traceLengthNs() : 0;
+        const qint64 len = traceLen;
         const qint64 end = len > 0 ? std::min(len, m_cursor + m_cursorWidth) : m_cursor + m_cursorWidth;
         drawCursor(painter, xOf(m_cursor), xOf(end), h, w);
     }

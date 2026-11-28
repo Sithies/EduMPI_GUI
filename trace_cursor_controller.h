@@ -74,6 +74,10 @@ public:
     Q_INVOKABLE void stop();
     // The step's data is not loaded in detail (coarse overview only).
     Q_INVOKABLE bool coarse() const;
+    // Height of the time bar the user dragged it to (QSettings EduMPI/EduMPI_GUI, as the memory
+    // budget); fallback while none is stored.
+    Q_INVOKABLE static int savedBarHeight(int fallback);
+    Q_INVOKABLE static void saveBarHeight(int height);
 
 signals:
     void stateChanged();
