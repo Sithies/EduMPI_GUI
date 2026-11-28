@@ -152,22 +152,26 @@ void TraceCursorController::stepForward()
 {
     m_pendingJump = 0;
     setCursor(trace::stepForward(cursorNs(), stepNs(), traceLengthNs()));
+    emit navigated();
 }
 
 void TraceCursorController::stepBack()
 {
     m_pendingJump = 0;
     setCursor(trace::stepBack(cursorNs(), stepNs()));
+    emit navigated();
 }
 
 void TraceCursorController::toStart()
 {
     seek(0);
+    emit navigated();
 }
 
 void TraceCursorController::toEnd()
 {
     seek(trace::lastWindowStart(stepNs(), traceLengthNs()));
+    emit navigated();
 }
 
 void TraceCursorController::nextEvent()
@@ -190,6 +194,7 @@ void TraceCursorController::jump(bool forward)
     if (e >= 0 && e < len) {
         m_pendingJump = 0;
         setCursor(e);
+        emit navigated();
         return;
     }
     if (!m_model->windowed() || m_pendingJump != 0)
@@ -358,6 +363,7 @@ void TraceCursorController::tick()
     }
     setWaiting(false);
     setCursor(next);
+    emit navigated();
     if (trace::isLastWindow(next, stepNs(), traceLengthNs()))
         setPlaying(false);
 }
@@ -382,8 +388,10 @@ void TraceCursorController::checkPendingJump()
             return; // the request has not been answered yet
         m_pendingJump = 0;
         setWaiting(false);
-        if (e >= 0)
+        if (e >= 0) {
             setCursor(e);
+            emit navigated();
+        }
         return;
     }
     if (m_pendingJump != 0) { // model gone

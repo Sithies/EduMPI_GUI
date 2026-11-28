@@ -37,11 +37,36 @@ Rectangle {
     // Strip heights: the run strip takes a third of the room below the controls.
     readonly property real stripRoom: Math.max(40, barHeight - 26 - 12 - 14)
     readonly property real runHeight: Math.max(16, Math.round(stripRoom * 0.32))
-    readonly property int labelWidth: 112
 
-    // Magnifier: steps shown before and after t.
+    // Magnifier: steps shown, centred on the cursor window, plus the user's pan offset (look
+    // before / after without moving t). Back to centred on steps, jumps, playback and when t
+    // leaves the shown range.
     property int lupeSteps: 40
-    readonly property int lupeBefore: Math.round(lupeSteps / 4)
+    // Start of the magnifier while the user has moved it (-1: centred on t, follows t).
+    property real lupePinnedFrom: -1
+    readonly property bool lupeCentered: lupePinnedFrom < 0
+    readonly property real lupeSpan: Math.max(1000, Math.max(1, stepNs) * lupeSteps)
+
+    function clampLupeFrom(from) {
+        var len = lengthNs
+        return Math.round(len > 0 && lupeSpan < len ? Math.max(0, Math.min(from, len - lupeSpan)) : 0)
+    }
+    function lupeRange() {
+        var from
+        if (lupePinnedFrom >= 0) {
+            from = clampLupeFrom(lupePinnedFrom)
+        } else {
+            var len = lengthNs, step = Math.max(1, stepNs)
+            var t = Math.min(cursorNs, Math.max(0, len - 1))
+            // The cursor window [t, t + step) in the middle.
+            from = clampLupeFrom(t + Math.min(step, Math.max(1, len - t)) / 2 - lupeSpan / 2)
+        }
+        return {from: from, to: from + lupeSpan}
+    }
+    function panLupe(deltaNs) {
+        lupePinnedFrom = clampLupeFrom(lupe.fromNs + deltaNs)
+    }
+    function centerLupe() { lupePinnedFrom = -1 }
 
     readonly property var stepChoices: [
         {ns: 1e9, label: "1 s"}, {ns: 1e8, label: "100 ms"}, {ns: 1e7, label: "10 ms"},
@@ -87,6 +112,17 @@ Rectangle {
         followView: follow_box.checked
         eventRank: rank_only_box.checked && time_bar.traceState ? time_bar.traceState.selectedRank : -1
     }
+
+    Connections {
+        target: ctl
+        function onNavigated() { time_bar.centerLupe() }
+    }
+    // t moved elsewhere (timeline click, run strip) out of the shifted magnifier: centre again.
+    onCursorNsChanged: {
+        if (!lupeCentered && (cursorNs < lupe.fromNs || cursorNs >= lupe.toNs))
+            centerLupe()
+    }
+    onStepNsChanged: centerLupe()
 
     // Space / arrows / Home / End anywhere in the window (text fields keep their own keys).
     Shortcut { sequence: "Space"; onActivated: ctl.togglePlay() }
@@ -229,11 +265,12 @@ Rectangle {
                        + "the lower strip magnifies (the funnel connects both).<br>"
                        + "<b>Zoom around t</b> (lower strip) per column how many ranks are in which state "
                        + "(green send, red receive, yellow wait, blue collective, grey compute), the selected rank on top, "
-                       + "thin lines every step. Click: t to the nearest event · drag: move t · wheel: zoom. "
+                       + "thin lines every step; t sits in the middle. Click: t to the nearest event · drag the red line: move t · "
+                       + "drag elsewhere or swipe sideways / Shift+wheel: look before / after without moving t "
+                       + "(\u201c⟲ Center on t\u201d or any step brings t back to the middle) · wheel: zoom. "
                        + "\u201ccoarse\u201d: details not loaded yet.<br>"
                        + "<b>Edges</b> a fading edge with ◀ / ▶ and a time: the run goes on that far; a hard line "
-                       + "with Start / End: the run starts or ends there (grey behind it). The labels on the left "
-                       + "give each strip's range.<br>"
+                       + "with Start / End: the run starts or ends there (grey behind it).<br>"
                        + "<b>Size</b> drag the top edge of the bar to make it taller (remembered); double-click: default.<br>"
                        + "<b>Timeline</b> click a bar: t to its start · drag the red line or its knob: move t.<br><br>"
                        + "<b>Keys</b> Space play/pause · ←/→ step · Shift+←/→ event · Home/End.<br>"
@@ -478,32 +515,13 @@ Rectangle {
             }
         }
 
-        // Strips: label column (name + shown range) left, strip right.
-        GridLayout {
+        // Strips: whole run, funnel, magnifier (ranges at their edges).
+        ColumnLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            columns: 2
-            columnSpacing: 6
-            rowSpacing: 0
+            spacing: 0
 
             // Whole run (or its zoomed part).
-            Column {
-                Layout.preferredWidth: time_bar.labelWidth
-                Layout.alignment: Qt.AlignTop
-                Text {
-                    text: run_strip.zoomable && (run_strip.rangeFromNs > 0 || run_strip.rangeToNs < time_bar.lengthNs)
-                          ? qsTr("Run (zoomed)") : qsTr("Whole run")
-                    color: "white"
-                    font.pixelSize: 11
-                    font.bold: true
-                }
-                Text {
-                    text: time_bar.formatRange(run_strip.rangeFromNs, run_strip.rangeToNs)
-                    color: "#d1d5db"
-                    font.pixelSize: 10
-                    font.family: "Menlo"
-                }
-            }
             Item {
                 Layout.fillWidth: true
                 Layout.preferredHeight: time_bar.runHeight + (zoom_box.checked ? 5 : 0)
@@ -572,7 +590,6 @@ Rectangle {
             }
 
             // Funnel from the magnifier's frame in the run strip to the magnifier.
-            Item { Layout.preferredWidth: time_bar.labelWidth; Layout.preferredHeight: 12 }
             Canvas {
                 id: funnel
                 Layout.fillWidth: true
@@ -606,27 +623,6 @@ Rectangle {
             }
 
             // Magnifier around t.
-            Column {
-                Layout.preferredWidth: time_bar.labelWidth
-                Layout.alignment: Qt.AlignTop
-                Text {
-                    text: qsTr("Zoom around t")
-                    color: "#f59e0b"
-                    font.pixelSize: 11
-                    font.bold: true
-                }
-                Text {
-                    text: time_bar.formatRange(lupe.fromNs, Math.min(lupe.toNs, Math.max(lupe.fromNs, time_bar.lengthNs)))
-                    color: "#d1d5db"
-                    font.pixelSize: 10
-                    font.family: "Menlo"
-                }
-                Text {
-                    text: (lupe.exact ? qsTr("exact") : qsTr("coarse (loading…)"))
-                    color: lupe.exact ? "#9ca3af" : "#ffd166"
-                    font.pixelSize: 10
-                }
-            }
             Item {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
@@ -635,16 +631,8 @@ Rectangle {
                 TraceLupeItem {
                     id: lupe
                     anchors.fill: parent
-                    readonly property var range: {
-                        var len = time_bar.lengthNs, step = Math.max(1, time_bar.stepNs)
-                        var span = Math.max(1000, step * time_bar.lupeSteps)
-                        var from = Math.max(0, Math.min(time_bar.cursorNs, Math.max(0, len - 1)) - step * time_bar.lupeBefore)
-                        if (len > 0 && span < len)
-                            from = Math.min(from, len - span)
-                        else
-                            from = 0
-                        return {from: Math.round(from), to: Math.round(from + span)}
-                    }
+                    // Centred on the cursor window, shifted by the pan offset (t unchanged).
+                    readonly property var range: time_bar.lupeRange()
                     model: time_bar.model
                     fromNs: range.from
                     toNs: range.to
@@ -652,11 +640,16 @@ Rectangle {
                     cursorWidthNs: time_bar.stepNs
                     selectedRank: time_bar.traceState ? time_bar.traceState.selectedRank : -1
                     onSeekRequested: (ns) => ctl.seek(ns)
+                    onPanRequested: (deltaNs) => time_bar.panLupe(deltaNs)
                     onZoomRequested: (steps) => {
+                        // Moved away from t: zoom around the middle of what is shown.
+                        var mid = (lupe.fromNs + lupe.toNs) / 2
                         var n = time_bar.lupeSteps
                         for (var i = 0; i < Math.abs(steps); ++i)
                             n = steps > 0 ? Math.round(n / 1.5) : Math.round(n * 1.5)
                         time_bar.lupeSteps = Math.max(8, Math.min(2000, n))
+                        if (!time_bar.lupeCentered)
+                            time_bar.lupePinnedFrom = time_bar.clampLupeFrom(mid - time_bar.lupeSpan / 2)
                     }
                 }
                 EdgeMarks {
@@ -666,6 +659,50 @@ Rectangle {
                     endX: lupe.toNs > lupe.fromNs
                           ? (Math.min(lupe.toNs, time_bar.lengthNs) - lupe.fromNs) / (lupe.toNs - lupe.fromNs) * lupe.width
                           : lupe.width
+                }
+                // Shifted away from t: back to centred.
+                Rectangle {
+                    visible: !time_bar.lupeCentered
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    anchors.bottom: parent.bottom
+                    anchors.bottomMargin: 2
+                    width: center_text.implicitWidth + 14
+                    height: 16
+                    radius: 8
+                    color: center_mouse.containsMouse ? "#111827" : "#cc111827"
+                    border.color: "#ff0000"
+                    Text {
+                        id: center_text
+                        anchors.centerIn: parent
+                        text: qsTr("⟲ Center on t")
+                        color: "white"
+                        font.pixelSize: 10
+                    }
+                    MouseArea {
+                        id: center_mouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: time_bar.centerLupe()
+                    }
+                }
+                // Data quality: drawn from the overview until the details are loaded.
+                Rectangle {
+                    visible: !lupe.exact && time_bar.lengthNs > 0
+                    anchors.top: parent.top
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    anchors.topMargin: 2
+                    width: coarse_text.implicitWidth + 10
+                    height: 14
+                    radius: 3
+                    color: "#ccb45309"
+                    Text {
+                        id: coarse_text
+                        anchors.centerIn: parent
+                        text: qsTr("coarse – details loading")
+                        color: "white"
+                        font.pixelSize: 9
+                    }
                 }
                 Text {
                     visible: lupe.hoverNs >= 0

@@ -138,7 +138,9 @@ private:
 // category (stacked, MPI categories at the bottom; raw activities where detail is loaded, else
 // the finest fitting pyramid level), the selected rank's own row on top, the step grid
 // t + k * step and the cursor window. A click seeks to the time under it, snapped to the
-// nearest event (start / end of an MPI call) within kSnapPx.
+// nearest event (start / end of an MPI call) within kSnapPx; dragging the red line (within
+// kMarkerGrabPx) moves t; dragging elsewhere or a sideways / Shift wheel only moves the view
+// (panRequested), t stays; a vertical wheel zooms (zoomRequested).
 class TraceLupeItem : public QQuickPaintedItem
 {
     Q_OBJECT
@@ -155,6 +157,7 @@ class TraceLupeItem : public QQuickPaintedItem
 
 public:
     static constexpr int kSnapPx = 6;
+    static constexpr int kMarkerGrabPx = 5;
     static constexpr int kRankBandPx = 5;
 
     explicit TraceLupeItem(QQuickItem *parent = nullptr);
@@ -179,6 +182,10 @@ public:
     // Time a click at x seeks to (snapped, see class comment).
     Q_INVOKABLE qint64 snappedNsAt(qreal x) const;
     Q_INVOKABLE void clickAt(qreal x);
+    // Mouse gesture without events (tests): press, drag, release.
+    Q_INVOKABLE void pressAt(qreal x);
+    Q_INVOKABLE void dragTo(qreal x);
+    Q_INVOKABLE void release();
 
     void paint(QPainter *painter) override;
 
@@ -192,10 +199,13 @@ signals:
     void seekRequested(qint64 ns);
     // Wheel over the strip: steps > 0 zoom in.
     void zoomRequested(int steps);
+    // Move the shown range by deltaNs (t unchanged).
+    void panRequested(qint64 deltaNs);
 
 protected:
     void mousePressEvent(QMouseEvent *event) override;
     void mouseMoveEvent(QMouseEvent *event) override;
+    void mouseReleaseEvent(QMouseEvent *event) override;
     void hoverMoveEvent(QHoverEvent *event) override;
     void hoverLeaveEvent(QHoverEvent *event) override;
     void wheelEvent(QWheelEvent *event) override;
@@ -204,6 +214,8 @@ protected:
 private:
     void setHover(qint64 ns);
     void invalidate();
+    bool onMarker(qreal x) const;
+    qint64 clampToTrace(qint64 ns) const;
     void rebuildCache();
 
     QPointer<TraceTimelineModel> m_model;
@@ -215,6 +227,9 @@ private:
     qint64 m_hover = -1;
     bool m_exact = false;
     int m_wheelAccu = 0;
+    enum class Drag { None, Pending, Pan, Marker } m_drag = Drag::None;
+    qreal m_pressX = 0;
+    qreal m_lastX = 0;
     QImage m_cache;
     bool m_cacheValid = false;
 };

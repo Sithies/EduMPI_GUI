@@ -360,6 +360,75 @@ private slots:
         QCOMPARE(QColor(img.pixel(int(strip.lupeX0()) + 1, 10)).name(), QStringLiteral("#f59e0b"));
     }
 
+    void lupeDragPansAndMarkerDragSeeks()
+    {
+        TraceTimelineModel model;
+        model.addSnapshot({build(m_ring4)});
+        TraceLupeItem lupe;
+        lupe.setModel(&model);
+        lupe.setWidth(1000);
+        lupe.setHeight(40);
+        lupe.setFromNs(0);
+        lupe.setToNs(1000 * kMs);
+        lupe.setCursorNs(500 * kMs);
+        lupe.setCursorWidthNs(10 * kMs);
+        QSignalSpy seeks(&lupe, &TraceLupeItem::seekRequested);
+        QSignalSpy pans(&lupe, &TraceLupeItem::panRequested);
+        // Drag on the background: the view moves, t does not.
+        lupe.pressAt(200);
+        lupe.dragTo(150);
+        lupe.release();
+        QCOMPARE(seeks.count(), 0);
+        QCOMPARE(pans.count(), 1);
+        QCOMPARE(pans.first().at(0).toLongLong(), 50 * kMs);
+        // Drag the red line: t follows (no snapping).
+        lupe.pressAt(501);
+        lupe.dragTo(620);
+        lupe.release();
+        QCOMPARE(pans.count(), 1);
+        QVERIFY(seeks.count() >= 1);
+        QCOMPARE(seeks.last().at(0).toLongLong(), 620 * kMs);
+        // A click without movement seeks (snapped).
+        lupe.pressAt(397);
+        lupe.release();
+        QCOMPARE(seeks.last().at(0).toLongLong(), 400 * kMs);
+    }
+
+    // The magnifier centres t, can be moved away without moving t and comes back on a step.
+    void lupeCentresAndComesBack()
+    {
+        qmlRegisterType<TraceCursorController>("GUI_Cluster", 1, 0, "TraceCursorController");
+        qmlRegisterType<TraceRunStripItem>("GUI_Cluster", 1, 0, "TraceRunStripItem");
+        qmlRegisterType<TraceLupeItem>("GUI_Cluster", 1, 0, "TraceLupeItem");
+        const QString qmlFile = QFINDTESTDATA("../TraceTimeBar.qml");
+        QVERIFY(!qmlFile.isEmpty());
+        TraceTimelineModel model;
+        model.addSnapshot({build(m_ring4)});
+        auto state = makeState();
+        state->setProperty("cursorNs", 1000e6);
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty(QStringLiteral("tlModel"), &model);
+        engine.rootContext()->setContextProperty(QStringLiteral("tlState"), state.get());
+        QQmlComponent c(&engine);
+        c.setData("import QtQuick\nTraceTimeBar { width: 1440; height: 150; model: tlModel; traceState: tlState }\n",
+                  QUrl::fromLocalFile(QFileInfo(qmlFile).absolutePath() + QStringLiteral("/__lupe_test.qml")));
+        std::unique_ptr<QObject> obj(c.create());
+        QVERIFY2(obj, qPrintable(c.errorString()));
+        auto *lupe = obj->findChild<TraceLupeItem *>();
+        QVERIFY(lupe);
+        // 40 steps of 10 ms centred on [1000, 1010) ms.
+        QCOMPARE(lupe->fromNs(), 805 * kMs);
+        QCOMPARE(lupe->toNs(), 1205 * kMs);
+        emit lupe->panRequested(-300 * kMs);
+        QCOMPARE(lupe->fromNs(), 505 * kMs);
+        QCOMPARE(state->property("cursorNs").toDouble(), 1000e6); // t stays
+        QVERIFY(!obj->property("lupeCentered").toBool());
+        auto *ctl = obj->property("controller").value<TraceCursorController *>();
+        ctl->stepForward();
+        QVERIFY(obj->property("lupeCentered").toBool());
+        QCOMPARE(lupe->fromNs(), 815 * kMs);
+    }
+
     // The real TraceTimeBar.qml builds and its buttons drive the shared state.
     void timeBarQmlLoads()
     {
@@ -399,6 +468,7 @@ private slots:
         auto *lupe = rootItem->findChild<TraceLupeItem *>();
         QVERIFY(lupe);
         QVERIFY(lupe->fromNs() <= 100 * kMs && lupe->toNs() > 100 * kMs);
+        QCOMPARE(lupe->fromNs(), qint64(0)); // centred range clamped at the start
         QCOMPARE(lupe->toNs() - lupe->fromNs(), 400 * kMs); // 40 steps of 10 ms
         const QImage shot = win.grabWindow();
         QVERIFY(shot.width() > 0);

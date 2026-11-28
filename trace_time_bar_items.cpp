@@ -487,7 +487,7 @@ TraceLupeItem::TraceLupeItem(QQuickItem *parent) : QQuickPaintedItem(parent)
     setAcceptedMouseButtons(Qt::LeftButton);
     setAcceptHoverEvents(true);
     setOpaquePainting(true);
-    setCursor(Qt::PointingHandCursor);
+    setCursor(Qt::OpenHandCursor);
 }
 
 QObject *TraceLupeItem::model() const
@@ -604,27 +604,75 @@ void TraceLupeItem::clickAt(qreal x)
     emit seekRequested(snappedNsAt(x));
 }
 
+bool TraceLupeItem::onMarker(qreal x) const
+{
+    return m_cursor >= 0 && std::abs(x - xOf(m_cursor)) <= kMarkerGrabPx;
+}
+
+qint64 TraceLupeItem::clampToTrace(qint64 ns) const
+{
+    const qint64 len = m_model ? m_model->traceLengthNs() : 0;
+    return len > 0 ? std::clamp<qint64>(ns, 0, len - 1) : std::max<qint64>(0, ns);
+}
+
+void TraceLupeItem::pressAt(qreal x)
+{
+    if (m_to <= m_from)
+        return;
+    m_pressX = m_lastX = x;
+    m_drag = onMarker(x) ? Drag::Marker : Drag::Pending;
+}
+
+void TraceLupeItem::dragTo(qreal x)
+{
+    if (m_to <= m_from || width() <= 0)
+        return;
+    if (m_drag == Drag::Pending && std::abs(x - m_pressX) > 3)
+        m_drag = Drag::Pan;
+    if (m_drag == Drag::Marker) {
+        emit seekRequested(clampToTrace(nsAt(x)));
+    } else if (m_drag == Drag::Pan) {
+        const qint64 delta = qint64(std::llround((m_lastX - x) / width() * double(m_to - m_from)));
+        if (delta != 0)
+            emit panRequested(delta);
+    }
+    m_lastX = x;
+}
+
+void TraceLupeItem::release()
+{
+    if (m_drag == Drag::Pending)
+        clickAt(m_pressX);
+    m_drag = Drag::None;
+}
+
 void TraceLupeItem::mousePressEvent(QMouseEvent *event)
 {
-    clickAt(event->position().x());
+    pressAt(event->position().x());
+    if (m_drag == Drag::Pan || m_drag == Drag::Pending)
+        setCursor(Qt::ClosedHandCursor);
     event->accept();
 }
 
 void TraceLupeItem::mouseMoveEvent(QMouseEvent *event)
 {
-    // Dragging scrubs (no snapping, it would make the cursor jump).
+    dragTo(event->position().x());
     setHover(nsAt(event->position().x()));
-    if (m_to > m_from) {
-        const qint64 len = m_model ? m_model->traceLengthNs() : 0;
-        const qint64 ns = nsAt(event->position().x());
-        emit seekRequested(len > 0 ? std::clamp<qint64>(ns, 0, len - 1) : ns);
-    }
+    event->accept();
+}
+
+void TraceLupeItem::mouseReleaseEvent(QMouseEvent *event)
+{
+    release();
+    setCursor(onMarker(event->position().x()) ? Qt::SizeHorCursor : Qt::OpenHandCursor);
     event->accept();
 }
 
 void TraceLupeItem::hoverMoveEvent(QHoverEvent *event)
 {
-    setHover(nsAt(event->position().x()));
+    const qreal x = event->position().x();
+    setHover(nsAt(x));
+    setCursor(onMarker(x) ? Qt::SizeHorCursor : Qt::OpenHandCursor);
 }
 
 void TraceLupeItem::hoverLeaveEvent(QHoverEvent *)
@@ -634,7 +682,22 @@ void TraceLupeItem::hoverLeaveEvent(QHoverEvent *)
 
 void TraceLupeItem::wheelEvent(QWheelEvent *event)
 {
-    m_wheelAccu += event->angleDelta().y();
+    const QPoint d = event->angleDelta();
+    const bool sideways = std::abs(d.x()) > std::abs(d.y()) || (event->modifiers() & Qt::ShiftModifier);
+    if (sideways) {
+        // Sideways swipe / tilt wheel / Shift + wheel: look before / after, t stays.
+        qreal px = event->pixelDelta().x() != 0 ? event->pixelDelta().x() : d.x() / 3.0;
+        if (std::abs(d.x()) <= std::abs(d.y()))
+            px = d.y() / 3.0; // Shift + vertical wheel (Linux)
+        if (width() > 0 && m_to > m_from) {
+            const qint64 delta = qint64(std::llround(-px / width() * double(m_to - m_from)));
+            if (delta != 0)
+                emit panRequested(delta);
+        }
+        event->accept();
+        return;
+    }
+    m_wheelAccu += d.y();
     const int steps = m_wheelAccu / 120;
     if (steps != 0) {
         m_wheelAccu -= steps * 120;

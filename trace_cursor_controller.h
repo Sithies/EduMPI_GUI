@@ -87,6 +87,8 @@ signals:
     void followViewChanged();
     void waitingChanged();
     void cursorMoved();
+    // t was moved by a step, an event jump, playback or start / end (not by seek()).
+    void navigated();
     // The cursor window [fromNs, toNs) after every move.
     void cursorWindowChanged(qint64 fromNs, qint64 toNs);
 
