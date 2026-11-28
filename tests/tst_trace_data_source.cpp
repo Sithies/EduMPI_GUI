@@ -1,3 +1,4 @@
+#include <QElapsedTimer>
 #include <QtTest>
 
 #include "memory_budget.h"
@@ -620,6 +621,55 @@ private slots:
         QVERIFY2(overview.maxDetailWindowNs > estimated,
                  qPrintable(QStringLiteral("%1 <= %2").arg(overview.maxDetailWindowNs).arg(estimated)));
         QVERIFY(overview.maxDetailWindowNs < overview.store->traceLengthNs);
+    }
+
+
+    // Windowed: after a request, blocks around it are loaded in the background (outward, within
+    // the budget); a later request inside one of them is answered at once from memory.
+    void detailBlocksAroundTheRequestAreKept()
+    {
+        qputenv("EDUMPI_TRACE_BUDGET_MB", "8");
+        Trace_Data_Source src(m_many);
+        QSignalSpy timeline(&src, &Trace_Data_Source::timelineReady);
+        load(src);
+        if (QTest::currentTestFailed())
+            return;
+        const trace::TimelineSnapshot overview = timeline.last().at(0).value<trace::TimelineSnapshot>();
+        QVERIFY(overview.store && !overview.store->complete);
+        const qint64 len = overview.store->traceLengthNs;
+        const qint64 block = overview.maxDetailWindowNs;
+        QVERIFY(block > 0 && block < len / 4);
+        const qint64 t = len / 2;
+        src.requestDetail(t, t + block / 8);
+        QCOMPARE(timeline.count(), 2);
+        QVERIFY(lastStore(timeline));
+        // Let the background loads run until they stop (budget used or all blocks loaded).
+        QElapsedTimer clock;
+        clock.start();
+        int idle = 0;
+        while (clock.elapsed() < 60000 && idle < 20) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+            QTest::qWait(10);
+            idle = src.prefetchesRunning() == 0 ? idle + 1 : 0;
+        }
+        QCOMPARE(src.prefetchesRunning(), 0);
+        QVERIFY2(src.cachedDetailWindows() >= 3, qPrintable(QString::number(src.cachedDetailWindows())));
+        QVERIFY(src.cachedDetailBytes() <= src.detailCacheLimitBytes());
+        // Half a window after and before t: inside a kept block, answered without a read.
+        for (qint64 at : {t + block / 2, t - block / 2}) {
+            const int before = timeline.count();
+            src.requestDetail(at, at + block / 8);
+            QCOMPARE(timeline.count(), before + 1); // synchronous: no read, no wait
+            const auto store = lastStore(timeline);
+            QVERIFY(store);
+            QVERIFY(store->fromNs <= at && store->toNs >= at + block / 8);
+        }
+        // A request far away replaces far blocks, never exceeding the limit.
+        src.requestDetail(len / 10, len / 10 + block / 8);
+        QVERIFY(lastStore(timeline));
+        QVERIFY(src.cachedDetailBytes() <= src.detailCacheLimitBytes());
+        src.set_thread_running(false);
+        QCOMPARE(src.prefetchesRunning(), 0);
     }
 
     // A stopped source still answers a detail request (null store), so that the model's

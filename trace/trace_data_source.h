@@ -9,8 +9,11 @@
 #include <QVariantList>
 #include <QVector>
 
+#include <QSet>
+
 #include <atomic>
 #include <memory>
+#include <thread>
 
 #include "data_column.h"
 #include "otf2_trace_reader.h"
@@ -30,6 +33,15 @@ class Trace_Data_Source : public QObject
 
 public:
     explicit Trace_Data_Source(const QString &tracePathOrUrl, QObject *parent = nullptr);
+    ~Trace_Data_Source() override;
+
+    // Windowed mode: detail windows kept in memory (the answered ones and the blocks loaded in
+    // the background around the last request), their payload bytes, and the cap they stay under.
+    int cachedDetailWindows() const { return int(m_cache.size()); }
+    quint64 cachedDetailBytes() const;
+    quint64 detailCacheLimitBytes() const;
+    // Background loads still running (blocks around the last request).
+    int prefetchesRunning() const { return int(m_prefetch.size()); }
 
     // Local time of the trace's realtime start; today 00:00:01 local if the trace has none.
     QDateTime startTimestamp() const;
@@ -45,11 +57,17 @@ public slots:
     void reset_actual_timestamp();
     void set_thread_running(bool running);
 
-    // Windowed mode only (ignored in full mode / before the load): re-reads the trace for
-    // [fromNs, toNs] widened by 50 % on each side (capped by the memory budget) and emits
-    // timelineReady with the window store. Thread-safe: may be called from any thread; the
-    // read runs on this object's thread. Only the latest request is answered; a read still
-    // running for an older request is cancelled.
+    // Windowed mode only (ignored in full mode / before the load): answers with a detail window
+    // covering [fromNs, toNs] via timelineReady. A window kept in memory that covers it is
+    // answered at once; a block being loaded in the background that covers it is awaited;
+    // otherwise the trace is re-read for [fromNs, toNs] widened by 50 % on each side (capped by
+    // the memory budget) and the background loads are cancelled. Afterwards blocks of
+    // maxDetailWindowNs (every half window) are loaded in the background outward from the
+    // request, alternately after and before it, kPrefetchWorkers at a time, until the memory
+    // budget is used (budget - overview - one build); blocks farthest from the request are
+    // dropped for nearer ones. Thread-safe: may be called from any thread; the read runs on
+    // this object's thread. Only the latest request is answered; a read still running for an
+    // older request is cancelled.
     void requestDetail(qint64 fromNs, qint64 toNs);
     // Emits the same data / detail signals as showDataFromTimePeriod for [fromNs, toNs]:
     // exact (TimelineStore::aggregate) if the full store or the loaded detail window covers
@@ -98,6 +116,30 @@ private:
     void emitBucketRows(const QVector<const trace::BucketRow *> &rows);
     void emitDetailRows(const QVector<const trace::DetailRow *> &details);
     void processDetailRequest();
+
+    // Background loading of detail blocks around m_focusNs (all on this object's thread except
+    // the reads themselves).
+    struct Prefetch {
+        qint64 block = 0;  // index: [block * half, block * half + 2 * half)
+        qint64 fromNs = 0;
+        qint64 toNs = 0;
+        quint64 reserve = 0; // bytes kept free for it while it is built
+        std::atomic_bool cancel{false};
+        std::shared_ptr<trace::TimelineStore> store; // result (null: failed / over its cap / cancelled)
+        bool overBudget = false;
+        std::thread worker;
+    };
+    void schedulePrefetch();
+    void cancelPrefetch();
+    void onPrefetchDone(Prefetch *task);
+    std::shared_ptr<const trace::TimelineStore> cachedWindow(qint64 fromNs, qint64 toNs) const;
+    void addToCache(const std::shared_ptr<const trace::TimelineStore> &store);
+    // Drops cached windows farther from m_focusNs than keepWithinNs (farthest first) until
+    // `needed` more bytes fit under the limit; false if they still do not.
+    bool makeRoom(quint64 needed, qint64 keepWithinNs);
+    qint64 distanceToFocus(qint64 fromNs, qint64 toNs) const;
+    quint64 reservedBytes() const;
+    void answerAwaitingRequest(const std::shared_ptr<const trace::TimelineStore> &store);
     // readOtf2 progress callback emitting loadProgress whenever the percentage changes.
     trace::ReadProgress progressReporter(bool detail);
 
@@ -120,6 +162,19 @@ private:
     qint64 m_maxDetailWindowNs = 0; // trace::maxDetailWindowNs for this trace and budget
     std::shared_ptr<const trace::TimelineStore> m_overview; // complete in full mode
     std::shared_ptr<const trace::TimelineStore> m_detailStore; // latest detail window
+    // Detail windows kept (incl. m_detailStore), oldest first; see requestDetail.
+    std::vector<std::shared_ptr<const trace::TimelineStore>> m_cache;
+    std::vector<std::unique_ptr<Prefetch>> m_prefetch; // running background loads
+    QSet<qint64> m_failedBlocks; // blocks over their cap: not tried again
+    qint64 m_blockNs = 0;        // background block length (maxDetailWindowNs, halved when too dense)
+    qint64 m_focusNs = 0;        // middle of the last request
+    // A request waiting for a running background load that covers it (0 = none).
+    quint64 m_awaitGen = 0;
+    qint64 m_awaitFrom = 0;
+    qint64 m_awaitTo = 0;
+public:
+    static constexpr int kPrefetchWorkers = 2;
+private:
     // Windowed mode: checkpoints of the load, detail reads resume at the last one before
     // their window (empty in full mode).
     static constexpr int kIndexCheckpoints = 64;

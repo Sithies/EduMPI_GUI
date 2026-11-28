@@ -42,3 +42,26 @@ Branch `feature/trace-timebar` (from `27da5b0`). Three commits touch code the 3D
   3D/2D/Matrix views follow the cursor window via `showTraceWindow` (coalesced). When the new
   3D view reads `cursorNs` directly, that bridge can be limited to 2D/Matrix.
 - `TraceOverviewBar.qml` / `TraceOverviewItem` stay in the tree but are no longer loaded.
+
+## 4. Detail windows kept around t, loaded in the background (shared data source)
+
+Separate commit, can be reverted on its own. `Trace_Data_Source` only; the model, its
+signals and `TimelineSnapshot` are unchanged.
+
+- Every answered detail window stays in memory (`m_cache`). A request a kept window covers is
+  answered at once (no read); `showTraceWindow` uses kept windows too.
+- After each request, blocks of half a detail window (`maxDetailWindowNs / 2`, one every quarter
+  window) are read in the background outward from the request: same block, after, before,
+  2 after, 2 before, … with `kPrefetchWorkers` (2) reads in parallel on their own threads
+  (a detail read is single-threaded, so two blocks load in about the time of one).
+- Memory: kept windows + the room reserved for running reads stay under
+  `budget − overview − budget/4` (one demand build). When full, windows farther from the
+  request than the block to load are dropped; nearer ones are never dropped for farther ones.
+  The budget itself (memory_budget.cpp) is unchanged.
+- A request inside a block being loaded waits for it; any other request cancels the
+  background reads first (they would only compete), is read as before, then the background
+  loading restarts around it. Blocks too dense for their reserve halve the block length
+  (down to 1/16 window), then are skipped.
+- Measured (8 GB trace, 1024 ranks, budget 4 GB, 3 s between moves, `tools/bench_trace_detail`):
+  10 moves 27.0 s → 15.1 s; step right / back / left 1.9–3.0 s → 0.01–0.4 s; far jumps
+  unchanged (2–4 s). With a small budget (overview using most of it) it behaves as before.

@@ -53,3 +53,7 @@ edumpi_add_trace_test(time_bar
 target_include_directories(tst_trace_time_bar PRIVATE ${PROJECT_SOURCE_DIR})
 target_link_libraries(tst_trace_time_bar PRIVATE Qt6::Gui Qt6::Quick Qt6::Qml)
 set_tests_properties(trace_time_bar PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# Manual benchmark of detail loads (not run by ctest): tools/bench_trace_detail.cpp.
+qt_add_executable(bench_trace_detail ${PROJECT_SOURCE_DIR}/tools/bench_trace_detail.cpp)
+target_link_libraries(bench_trace_detail PRIVATE Qt6::Core edumpi_trace)
