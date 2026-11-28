@@ -216,8 +216,9 @@ Rectangle {
                     if (trace_timeline_view.traceState && trace_timeline_view.restored)
                         trace_timeline_view.traceState.selectedRank = selectedRank
                 }
-                // Click into the rows: the cursor goes to the time under the pointer; a click on a
-                // call then moves it to the call's start and selects its message (if matched).
+                // Click into the rows: the cursor goes to the start of the bar under the pointer
+                // (call or computation gap; the time under it where there is no bar), set once
+                // by timeClicked; a click on a P2P call also selects its message (if matched).
                 onTimeClicked: (ns, rank) => {
                     if (trace_timeline_view.traceState)
                         trace_timeline_view.traceState.cursorNs = ns
@@ -227,8 +228,6 @@ Rectangle {
                     if (!st)
                         return
                     st.lastBar = details
-                    if (details.function !== "Computation")
-                        st.cursorNs = details.startNs
                     st.selectedMessage = details.messageSender !== undefined
                             ? {sender: details.messageSender, receiver: details.messageReceiver,
                                sendNs: details.messageSendNs}
@@ -314,6 +313,67 @@ Rectangle {
                 TapHandler {
                     onTapped: (eventPoint, button) => timeline.clickAt(eventPoint.position.x, eventPoint.position.y)
                 }
+            }
+
+            // Grab handle of the time cursor: drag the red line (or its knob on the axis) to move
+            // t; the pointer turns into a resize arrow over it. Plot x = kLabelWidth (48) +
+            // fraction of the view × plot width, as in TraceTimelineItem.
+            Item {
+                id: cursor_handle
+                objectName: "cursorHandle"
+                readonly property real plotX: 48
+                readonly property real plotWidth: Math.max(1, timeline.width - plotX)
+                readonly property real span: timeline.viewEndNs - timeline.viewStartNs
+                readonly property real lineX: span > 0
+                        ? plotX + (timeline.cursorNs - timeline.viewStartNs) / span * plotWidth : -1000
+                visible: trace_timeline_view.traceState !== null && timeline.cursorNs >= 0 && span > 0
+                         && lineX >= plotX && lineX <= timeline.width
+                x: lineX - width / 2 + 1
+                y: 0
+                width: 12
+                height: timeline.height
+                z: 2
+
+                // Knob on the axis: shows that the line can be dragged.
+                Canvas {
+                    id: knob
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    y: 2
+                    width: 12
+                    height: 12
+                    onPaint: {
+                        var c = getContext("2d")
+                        c.reset()
+                        c.fillStyle = handle_mouse.containsMouse || handle_mouse.pressed ? "#b91c1c" : "#ff0000"
+                        c.beginPath()
+                        c.moveTo(0, 0); c.lineTo(12, 0); c.lineTo(6, 10); c.closePath()
+                        c.fill()
+                    }
+                    Connections {
+                        target: handle_mouse
+                        function onContainsMouseChanged() { knob.requestPaint() }
+                        function onPressedChanged() { knob.requestPaint() }
+                    }
+                }
+                MouseArea {
+                    id: handle_mouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.SizeHorCursor
+                    preventStealing: true
+                    onPositionChanged: (mouse) => {
+                        if (!pressed || !trace_timeline_view.traceState)
+                            return
+                        var px = cursor_handle.x + mouse.x - cursor_handle.plotX
+                        var len = trace_timeline_view.timelineModel ? trace_timeline_view.timelineModel.traceLengthNs : 0
+                        var ns = timeline.viewStartNs + px / cursor_handle.plotWidth * cursor_handle.span
+                        ns = Math.max(0, Math.min(Math.max(0, len - 1), Math.round(ns)))
+                        trace_timeline_view.traceState.cursorNs = ns
+                    }
+                }
+                ToolTip.visible: handle_mouse.containsMouse && !handle_mouse.pressed
+                ToolTip.delay: 600
+                ToolTip.text: qsTr("Drag to move the time cursor t")
             }
 
             ScrollBar {

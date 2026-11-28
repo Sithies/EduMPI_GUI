@@ -87,10 +87,10 @@ public:
     // Sets both ends at once (no inverted intermediate range), clamped like zoomAt / panBy:
     // span to [10 µs, trace length], window into [0, trace length].
     Q_INVOKABLE void setView(qint64 start, qint64 end);
-    // Label area: toggles selectedRank; right of it, below the axis: emits timeClicked with the
-    // time under the point (also without detail; rank -1 on a node header or below the last
-    // row), then on a phase band / bar barClicked with the activity (or computation gap) under
-    // it; axis: nothing.
+    // Label area: toggles selectedRank; right of it, below the axis: emits timeClicked once,
+    // with the start of the activity (or computation gap) under the point if there is one, else
+    // the time under the point (no detail loaded; rank -1 on a node header or below the last
+    // row); then, on a phase band / bar, barClicked with that activity; axis: nothing.
     Q_INVOKABLE void clickAt(qreal x, qreal y);
 
     void paint(QPainter *painter) override;

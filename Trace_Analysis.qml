@@ -236,9 +236,71 @@ Window {
                 left: parent.left
                 right: options_analysis.left
                 top: slurmnotifier.bottom
-                bottom: bottom_main.top
+                bottom: trace_time_bar_loader.active ? trace_time_bar_loader.top : bottom_main.top
             }
             width: run_analysis_win.width - options_analysis.width
+        }
+
+        // Details of the trace are being read (time bar / timeline): a quiet turning circle over
+        // the middle of the view, without blocking it; shown after a short delay (no flicker).
+        Rectangle {
+            id: detail_loading
+            readonly property var tl: nodesList ? nodesList.timeline : null
+            readonly property bool loading: tl !== null && tl.loadingDetail
+            property bool shown: false
+            onLoadingChanged: {
+                if (loading) {
+                    detail_loading_delay.restart()
+                } else {
+                    detail_loading_delay.stop()
+                    shown = false
+                }
+            }
+            Timer { id: detail_loading_delay; interval: 200; onTriggered: detail_loading.shown = detail_loading.loading }
+            visible: shown && !busyindicator.visible
+            anchors.centerIn: ascreen
+            z: 5
+            width: detail_loading_row.implicitWidth + 28
+            height: 44
+            radius: 22
+            color: "#b3111827"
+            Row {
+                id: detail_loading_row
+                anchors.centerIn: parent
+                spacing: 10
+                Item {
+                    width: 22
+                    height: 22
+                    anchors.verticalCenter: parent.verticalCenter
+                    Canvas {
+                        id: detail_loading_arc
+                        anchors.fill: parent
+                        onPaint: {
+                            var c = getContext("2d")
+                            c.reset()
+                            c.lineWidth = 3
+                            c.strokeStyle = "#00FF00"
+                            c.lineCap = "round"
+                            c.beginPath()
+                            c.arc(width / 2, height / 2, width / 2 - 3, 0, Math.PI * 1.5)
+                            c.stroke()
+                        }
+                        RotationAnimator on rotation {
+                            running: detail_loading.visible
+                            from: 0
+                            to: 360
+                            duration: 900
+                            loops: Animation.Infinite
+                        }
+                    }
+                }
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    color: "white"
+                    text: qsTr("Loading trace details … %1 %")
+                          .arg(detail_loading.tl ? detail_loading.tl.detailProgress : 0)
+                }
+            }
         }
 
         Custom_BusyIndicator{
@@ -284,23 +346,22 @@ Window {
         Sidebar_Trace{
             id: options_analysis
             anchors.right: parent.right
-            height: parent.height - bottom_main.height
+            height: parent.height - (trace_time_bar_loader.active ? trace_time_bar_loader.height : bottom_main.height)
             anchors.top: parent.top
         }
         Bottom_Bar{
             id: bottom_main
             live: false
             anchors.bottom: parent.bottom
-            // Replaced by the overview while the Trace Timeline view is shown (kept alive, so
-            // switching back restores it unchanged).
-            visible: run_analysis_win.selected_screen !== "TraceTimeline"
+            // Replaced by the trace time bar wherever the window has a timeline (trace builds);
+            // kept (hidden) for its place in the layout and for builds without one.
+            visible: !trace_time_bar_loader.active
         }
-        // The bar (and its playback) is hidden in the Trace Timeline view: pause there, so it
-        // does not keep replacing the 3D/2D/Matrix data in the background.
+        // The hidden bar must not keep replacing the 3D/2D/Matrix data in the background.
         Connections {
-            target: run_analysis_win
-            function onSelected_screenChanged(){
-                if(run_analysis_win.selected_screen === "TraceTimeline"){
+            target: trace_time_bar_loader
+            function onActiveChanged(){
+                if(trace_time_bar_loader.active){
                     bottom_main.pausePlayback()
                 }
             }
@@ -313,25 +374,47 @@ Window {
             function onSignalToUpdateData(){ run_analysis_win.traceWindowNote = "" }
             function onSignalToShowTimestampData(){ run_analysis_win.traceWindowNote = "" }
         }
-        // TraceOverviewItem exists only in trace builds: loaded from a separate file and only
-        // when the window has a timeline.
+        // Time bar (TraceTimeBar.qml): moves traceState.cursorNs for all views. Its types exist
+        // only in trace builds: loaded from a separate file and only when there is a timeline.
         Loader {
-            id: trace_overview_loader
-            x: bottom_main.x
-            y: bottom_main.y
+            id: trace_time_bar_loader
+            anchors.left: parent.left
+            anchors.bottom: parent.bottom
             width: bottom_main.width
-            height: bottom_main.height
-            active: run_analysis_win.selected_screen === "TraceTimeline"
-                    && nodesList !== null && nodesList.timeline !== null
+            // The bar sets its own height (resizable by its top edge).
+            height: item ? item.barHeight : bottom_main.height
+            active: nodesList !== null && nodesList.timeline !== null
             visible: active
-            source: "/TraceOverviewBar.qml"
+            source: "/TraceTimeBar.qml"
             onLoaded: {
                 item.model = Qt.binding(function(){ return nodesList ? nodesList.timeline : null })
-                item.viewStartNs = Qt.binding(function(){ return run_analysis_win.traceState.viewStartNs })
-                item.viewEndNs = Qt.binding(function(){ return run_analysis_win.traceState.viewEndNs })
-                item.windowMoved.connect(function(startNs, endNs){
-                    run_analysis_win.traceState.viewRequested(startNs, endNs)
-                })
+                item.traceState = run_analysis_win.traceState
+                // Without the timeline view nobody else loads detail for the cursor window.
+                item.loadCursorDetail = Qt.binding(function(){ return run_analysis_win.selected_screen !== "TraceTimeline" })
+            }
+        }
+        // 3D/2D/Matrix of the database views follow the cursor window (whole seconds where it
+        // is not loaded in detail), coalesced: at most one window per showTraceWindow answer.
+        Timer {
+            id: cursor_window_push
+            interval: 80
+            property real fromNs: 0
+            property real toNs: 0
+            onTriggered: {
+                if(run_analysis_win.selected_screen === "TraceTimeline"){
+                    return
+                }
+                nodesList.showTraceWindow(fromNs / 1e9, toNs / 1e9)
+            }
+        }
+        Connections {
+            target: trace_time_bar_loader.item ? trace_time_bar_loader.item.controller : null
+            function onCursorWindowChanged(fromNs, toNs){
+                cursor_window_push.fromNs = fromNs
+                cursor_window_push.toNs = toNs
+                if(!cursor_window_push.running){
+                    cursor_window_push.start()
+                }
             }
         }
     }

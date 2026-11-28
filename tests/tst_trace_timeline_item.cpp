@@ -296,6 +296,7 @@ private slots:
         TraceTimelineItem item;
         setupRing4(model, item);
         QSignalSpy spy(&item, &TraceTimelineItem::barClicked);
+        QSignalSpy times(&item, &TraceTimelineItem::timeClicked);
         item.clickAt(kL + 200, kTop + 9);
         QCOMPARE(spy.count(), 1);
         const QVariantMap d = spy.first().at(0).toMap();
@@ -311,6 +312,10 @@ private slots:
         QCOMPARE(d.value(QStringLiteral("messageSender")).toInt(), 3);
         QCOMPARE(d.value(QStringLiteral("messageReceiver")).toInt(), 0);
         QCOMPARE(d.value(QStringLiteral("messageSendNs")).toDouble(), 400e6);
+        // timeClicked once, with the bar's start rather than the time under the pointer.
+        QCOMPARE(times.count(), 1);
+        QCOMPARE(times.first().at(0).toLongLong(), 101 * kMs);
+        QCOMPARE(times.first().at(1).toInt(), 0);
         item.clickAt(kL + 200, 5); // axis: nothing
         QCOMPARE(spy.count(), 1);
     }
@@ -473,7 +478,10 @@ private slots:
             return v.canConvert<QJSValue>() ? qvariant_cast<QJSValue>(v) : QJSValue(QJSValue::NullValue);
         };
 
+        // One write of cursorNs per click (the 3D view reacts to each).
+        QSignalSpy cursorWrites(state, SIGNAL(cursorNsChanged()));
         item->clickAt(xAt(200 * kMs), kTop + 9); // R0: MPI_Recv [101, 402] ms from R3
+        QCOMPARE(cursorWrites.count(), 1);
         QCOMPARE(state->property("cursorNs").toDouble(), 101e6);
         QCOMPARE(item->cursorNs(), 101 * kMs);
         const QJSValue m = message();
@@ -484,8 +492,26 @@ private slots:
         QCOMPARE(state->property("lastBar").toMap().value(QStringLiteral("function")).toString(),
                  QStringLiteral("MPI_Recv"));
 
-        item->clickAt(xAt(250 * kMs), kTop + TraceTimelineItem::kBarRow + 9); // R1: computation
-        QVERIFY(qAbs(state->property("cursorNs").toDouble() - 250e6) <= span / plot);
+        // R1: computation; the cursor goes exactly to the start of the gap.
+        item->clickAt(xAt(250 * kMs), kTop + TraceTimelineItem::kBarRow + 9);
+        QCOMPARE(cursorWrites.count(), 2);
+        const QVariantMap gap = state->property("lastBar").toMap();
+        QCOMPARE(gap.value(QStringLiteral("function")).toString(), QStringLiteral("Computation"));
+        QVERIFY(gap.value(QStringLiteral("startNs")).toDouble() < 250e6);
+        QCOMPARE(state->property("cursorNs").toDouble(), gap.value(QStringLiteral("startNs")).toDouble());
+
+        // Dragging the cursor line moves t (by the dragged distance, at the view's scale).
+        auto *handle = rootItem->findChild<QQuickItem *>(QStringLiteral("cursorHandle"));
+        QVERIFY(handle);
+        QTRY_VERIFY(handle->isVisible());
+        const double before = state->property("cursorNs").toDouble();
+        const QPointF p0 = handle->mapToScene(QPointF(handle->width() / 2, 100));
+        QTest::mousePress(&win, Qt::LeftButton, {}, p0.toPoint());
+        for (int dx = 10; dx <= 100; dx += 10)
+            QTest::mouseMove(&win, (p0 + QPointF(dx, 0)).toPoint());
+        QTest::mouseRelease(&win, Qt::LeftButton, {}, (p0 + QPointF(100, 0)).toPoint());
+        const double moved = state->property("cursorNs").toDouble() - before;
+        QVERIFY2(qAbs(moved - 100 * span / plot) <= 2 * span / plot, qPrintable(QString::number(moved)));
         QVERIFY(message().isNull());
     }
 

@@ -407,16 +407,14 @@ void TraceTimelineItem::clickAt(qreal x, qreal y)
         return;
     const double frac = (x - kLabelWidth) / plotWidth();
     const qint64 ns = m_viewStart + qint64(frac * double(m_viewEnd - m_viewStart));
-    // Copied before the emit: a handler may change the model and rebuild m_rows.
+    // Copied before the emits: a handler may change the model and rebuild m_rows.
     const int rank = row ? row->rank : -1;
-    emit timeClicked(ns, rank);
-    if (rank < 0)
-        return; // node header or below the last row: only the time
-    const auto detail = m_model ? m_model->detail() : nullptr;
-    if (!detail)
-        return;
-    const int rowIndex = detail->rowIndexOfRank(rank);
-    const trace::HitResult hit = trace::activityAt(*detail, rowIndex, ns);
+    const auto detail = m_model && rank >= 0 ? m_model->detail() : nullptr;
+    const trace::HitResult hit =
+        detail ? trace::activityAt(*detail, detail->rowIndexOfRank(rank), ns) : trace::HitResult{};
+    // One time per click: the start of the bar (call or computation gap) under the point, else
+    // the time under it (node header, below the last row, no detail loaded).
+    emit timeClicked(hit.valid ? hit.startNs : ns, rank);
     if (!hit.valid)
         return;
     QVariantMap d;

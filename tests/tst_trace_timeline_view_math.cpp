@@ -625,6 +625,54 @@ private slots:
             }
         }
     }
+    // One call holding far more nested calls than a fixed look back would scan: its end is
+    // still found (adjacentEventNs) and it is still the call under a time after the last nested
+    // one (activityAt), with computed depths and with unknown depths (hand-built store).
+    void openCallWithManyNestedCalls()
+    {
+        for (bool computeDepths : {true, false}) {
+            TimelineStore s;
+            s.complete = true;
+            s.traceLengthNs = 2000;
+            s.functions = {QStringLiteral("MPI_Outer"), QStringLiteral("MPI_Inner")};
+            RankRow row;
+            row.rank = 0;
+            row.activities.append({0, 1000, 0, 0, 0, 0, Category::OtherMpi});
+            for (int i = 0; i < 100; ++i)
+                row.activities.append({10 + i * 9, 15 + i * 9, 0, 0, 0, 1, Category::Send});
+            row.activities.append({1500, 1600, 0, 0, 0, 1, Category::Send});
+            if (computeDepths) {
+                computeActivityDepths(row);
+                QCOMPARE(int(row.activities[0].depth), 0);
+                QCOMPARE(int(row.activities[1].depth), 1);
+                QCOMPARE(int(row.activities.last().depth), 0);
+            }
+            s.rows.append(row);
+            QCOMPARE(adjacentEventNs(s, -1, 950, true), qint64(1000));
+            QCOMPARE(adjacentEventNs(s, 0, 1000, true), qint64(1500));
+            QCOMPARE(adjacentEventNs(s, -1, 1500, false), qint64(1000));
+            QCOMPARE(adjacentEventNs(s, -1, 1000, false), qint64(906));
+            const HitResult h = activityAt(s, 0, 950);
+            QVERIFY(h.valid);
+            QCOMPARE(h.function, QStringLiteral("MPI_Outer"));
+            QCOMPARE(activityAt(s, 0, 12).function, QStringLiteral("MPI_Inner"));
+        }
+    }
+
+    void builderComputesActivityDepths()
+    {
+        QTemporaryDir tmp;
+        const auto s = build(writeManyMessagesOtf2(tmp.filePath(QStringLiteral("many")), 4, 200));
+        QVERIFY(s);
+        for (const RankRow &row : s->rows) {
+            for (qsizetype i = 0; i < row.activities.size(); ++i) {
+                int open = 0;
+                for (qsizetype k = 0; k < i; ++k)
+                    open += row.activities[k].endNs > row.activities[i].startNs ? 1 : 0;
+                QCOMPARE(int(row.activities[i].depth), std::min(open, int(kMaxActivityDepth)));
+            }
+        }
+    }
 };
 
 QTEST_GUILESS_MAIN(TestTimelineViewMath)

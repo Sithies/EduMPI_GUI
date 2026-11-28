@@ -21,6 +21,7 @@
         <file>Trace_Analysis.qml</file>
         <file>TraceTimeline.qml</file>
         <file>TraceOverviewBar.qml</file>
+        <file>TraceTimeBar.qml</file>
         <file>Application_Start_OpenMP.qml</file>
         <file>Detailed_Information_Bar.qml</file>
         <file>icons/play.png</file>

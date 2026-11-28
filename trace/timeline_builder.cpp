@@ -577,6 +577,7 @@ std::shared_ptr<TimelineStore> TimelineBuilder::finish()
     }
 
     for (RankRow &row : store->rows) {
+        computeActivityDepths(row);
         row.activities.squeeze();
         row.links.squeeze();
         row.messages.squeeze();
