@@ -78,6 +78,7 @@ class TstTraceSceneModel : public QObject
     QTemporaryDir m_dir;
     QString m_ring4;
     QString m_many;
+    QString m_wide; // 300 ranks in a ring: 300 rank pairs
 
 private slots:
     void initTestCase()
@@ -85,6 +86,9 @@ private slots:
         QVERIFY(m_dir.isValid());
         QDir(m_dir.path()).mkpath(QStringLiteral("ring4"));
         QDir(m_dir.path()).mkpath(QStringLiteral("many"));
+        QDir(m_dir.path()).mkpath(QStringLiteral("wide"));
+        m_wide = writeManyMessagesOtf2(m_dir.filePath(QStringLiteral("wide")), 300, 2);
+        QVERIFY(!m_wide.isEmpty());
         m_ring4 = writeRing4Otf2(m_dir.filePath(QStringLiteral("ring4")));
         m_many = writeManyMessagesOtf2(m_dir.filePath(QStringLiteral("many")), 4, 1000);
         QVERIFY(!m_ring4.isEmpty() && !m_many.isEmpty());
@@ -259,6 +263,60 @@ private slots:
         setWindow(scene, 0, 0.5); // 5 messages per rank: not grouped
         QCOMPARE(scene.grouped(), false);
         QCOMPARE(scene.arrows().size(), 4 * 5);
+    }
+
+    void groupedKeepsBusiestPairs()
+    {
+        TraceTimelineModel model;
+        model.addSnapshot({build(m_wide)});
+        TraceSceneModel scene;
+        scene.setModel(&model);
+        scene.setFromNs(0);
+        scene.setToNs(model.traceLengthNs());
+        QCOMPARE(scene.grouped(), true);
+        QCOMPARE(scene.pairCount(), 300);
+        QCOMPARE(scene.arrows().size(), TraceSceneModel::kMaxArrows);
+        QCOMPARE(scene.pairCount() > scene.arrows().size(), true);
+    }
+
+    void groupedKeepsSelection()
+    {
+        TraceTimelineModel model;
+        model.addSnapshot({build(m_wide)});
+        TraceSceneModel scene;
+        scene.setModel(&model);
+        scene.setFromNs(0);
+        scene.setToNs(model.traceLengthNs());
+        scene.setSelectedRank(299);                       // pairs 298->299 and 299->0
+        scene.setSelectedMessage(message(280, 281, 0.0)); // first message of rank 280
+        bool hasIn = false, hasOut = false, highlighted = false;
+        for (const QVariant &v : scene.arrows()) {
+            const QVariantMap a = v.toMap();
+            const int s = a.value(QStringLiteral("sender")).toInt();
+            const int r = a.value(QStringLiteral("receiver")).toInt();
+            hasIn = hasIn || (s == 298 && r == 299);
+            hasOut = hasOut || (s == 299 && r == 0);
+            if (a.value(QStringLiteral("highlight")).toBool()) {
+                highlighted = true;
+                QCOMPARE(s, 280);
+            }
+        }
+        QVERIFY(hasIn);
+        QVERIFY(hasOut);
+        QVERIFY(highlighted);
+        QVERIFY(scene.arrows().size() <= TraceSceneModel::kMaxArrows + 3);
+        QVERIFY(scene.relatedRanks().contains(298));
+    }
+
+    void notGroupedHasNoPairCount()
+    {
+        TraceTimelineModel model;
+        model.addSnapshot({build(m_ring4)});
+        TraceSceneModel scene;
+        scene.setModel(&model);
+        setWindow(scene, 401, 401.5);
+        QCOMPARE(scene.grouped(), false);
+        QCOMPARE(scene.pairCount(), 0);
     }
 
     void coarseAndLoading()

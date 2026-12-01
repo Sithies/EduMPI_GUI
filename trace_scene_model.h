@@ -37,6 +37,10 @@ class TraceSceneModel : public QObject
     Q_PROPERTY(QVariantList arrows READ arrows NOTIFY sceneChanged)
     // More than kMaxArrows messages in flight: arrows are grouped per (sender, receiver).
     Q_PROPERTY(bool grouped READ grouped NOTIFY sceneChanged)
+    // When grouped: number of (sender, receiver) pairs in flight, else 0. Of more than kMaxArrows
+    // pairs only the kMaxArrows with the most bytes are arrows, plus every pair of the selected
+    // rank and the pair of the selected message.
+    Q_PROPERTY(int pairCount READ pairCount NOTIFY sceneChanged)
     // {center, members}: per communicator the ranks in a collective call during the window
     // (center = smallest of them); only with at least two members.
     Q_PROPERTY(QVariantList stars READ stars NOTIFY sceneChanged)
@@ -66,6 +70,7 @@ public:
     QVariantList categories() const;
     QVariantList arrows() const;
     bool grouped() const;
+    int pairCount() const;
     QVariantList stars() const;
     QVariantList emphasisRanks() const;
 
@@ -100,6 +105,7 @@ private:
     QVariantList m_categories;
     QVariantList m_arrows;
     bool m_grouped = false;
+    int m_pairCount = 0;
     QVariantList m_stars;
     QVariantList m_emphasis;
     QVariantList m_related;

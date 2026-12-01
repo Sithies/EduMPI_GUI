@@ -11,6 +11,9 @@ Rectangle {
     // TraceSceneModel.state: "exact", "coarse" or "loading".
     property string sceneState: ""
     property bool grouped: false
+    // When grouped: rank pairs in flight and how many of them are drawn.
+    property int pairCount: 0
+    property int shownPairs: 0
     // Hint for the coarse state ("" = no hint).
     property string coarseHint: qsTr("Choose a smaller step to see messages")
 
@@ -50,7 +53,10 @@ Rectangle {
             Text {
                 text: bar.sceneState === "loading" ? qsTr("Loading details…")
                     : bar.sceneState === "coarse" ? bar.coarseHint
-                    : bar.grouped ? qsTr("Messages grouped per pair – zoom in")
+                    : bar.grouped && bar.pairCount > bar.shownPairs
+                      ? qsTr("Showing the %1 busiest of %2 rank pairs – choose a smaller step")
+                            .arg(bar.shownPairs).arg(bar.pairCount)
+                    : bar.grouped ? qsTr("Messages grouped per rank pair – choose a smaller step")
                     : ""
                 visible: text !== ""
                 color: "#facc15"

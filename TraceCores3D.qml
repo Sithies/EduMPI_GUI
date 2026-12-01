@@ -73,15 +73,30 @@ Rectangle {
         }
         selectedRank: rectangle.traceState ? rectangle.traceState.selectedRank : -1
         selectedMessage: rectangle.traceState ? rectangle.traceState.selectedMessage : null
-        onSceneChanged: traceRedraw.restart()
+        onSceneChanged: if(rectangle.activityMode) rectangle.requestTraceRedraw()
     }
-    onActivityModeChanged: traceRedraw.restart()
+    onActivityModeChanged: requestTraceRedraw()
 
-    // Positions arrive with the first frame of the rank cubes; redraw once per burst.
+    // Ranks drawn 1.25x larger by TraceRanksInstances (kEmphasisScale); their number cubes grow
+    // with them so the number stays visible.
+    readonly property var emphasisSet: {
+        var set = {}
+        var list = rectangle.activityMode ? scene.emphasisRanks : []
+        for(var i = 0; i < list.length; i++)
+            set[list[i]] = true
+        return set
+    }
+
+    // Redraw at most once per 16 ms with the latest scene and positions. A throttle, not a
+    // debounce: during playback the scene changes every step and the timer must still fire.
     Timer {
         id: traceRedraw
         interval: 16
         onTriggered: rectangle.redrawTrace()
+    }
+    function requestTraceRedraw() {
+        if(!traceRedraw.running)
+            traceRedraw.start()
     }
 
     function redrawTrace() {
@@ -133,7 +148,8 @@ Rectangle {
     // A click on a rank cube replaces the selection: the rank only, no message (a message picked
     // in the timeline would keep its sender and receiver emphasised).
     function toggleRank(rank) {
-        if(!traceState || rank === undefined || rank < 0) return
+        // Selects only in the activity mode; the summary modes keep the behaviour of Cores3D/2D.
+        if(!activityMode || !traceState || rank === undefined || rank < 0) return
         traceState.selectedMessage = null
         traceState.selectedRank = traceState.selectedRank === rank ? -1 : rank
         // "Selected bar" of Trace Options: what the selected rank does at t (cleared on deselect
@@ -283,8 +299,11 @@ Rectangle {
         TraceActivityBar {
             visible: rectangle.activityMode
             traceState: rectangle.traceState
-            sceneState: scene.state
-            grouped: scene.grouped
+            // Read only in the activity mode: the scene is computed when it is read.
+            sceneState: rectangle.activityMode ? scene.state : ""
+            grouped: rectangle.activityMode && scene.grouped
+            pairCount: rectangle.activityMode ? scene.pairCount : 0
+            shownPairs: rectangle.activityMode && scene.grouped ? scene.arrows.length : 0
             z: 1000
         }
 
@@ -460,9 +479,10 @@ Rectangle {
                                 innerCubeSpacing: 0.45
                                 rowsColumns: Math.ceil(Math.pow(innerCubeCount, 1/3));
                                 innerCubeScale: outerCube.scale.x / rowsColumns * (1 - innerCubeSpacing)
-                                categories: scene.categories
-                                emphasisRanks: scene.emphasisRanks
-                                relatedRanks: scene.relatedRanks
+                                // Read only in the activity mode (computed when read).
+                                categories: rectangle.activityMode ? scene.categories : []
+                                emphasisRanks: rectangle.activityMode ? scene.emphasisRanks : []
+                                relatedRanks: rectangle.activityMode ? scene.relatedRanks : []
                                 selectedRank: rectangle.traceState ? rectangle.traceState.selectedRank : -1
                             }
 
@@ -484,9 +504,10 @@ Rectangle {
                             property var nodeCube: outerCube
                             pickable: true
                             property double sc: outerCube.scale.x / Math.ceil(Math.pow(listNodes.nodeAt(outerCubeId).count, 1/3)) * (1 - 0.45) + 0.001
+                            property double em: rectangle.activityMode && rectangle.emphasisSet[rankId] ? 1.25 : 1.0
                             source: "#Cube"
                             position: listNodes.nodeAt(outerCubeId).rankAt(index).position
-                            scale: Qt.vector3d(sc, sc, sc)
+                            scale: Qt.vector3d(sc * em, sc * em, sc * em)
                             materials: [
                                 DefaultMaterial{
                                     depthDrawMode: (coll_lines || p2p_send_lines || p2p_recv_lines) ?
@@ -515,7 +536,7 @@ Rectangle {
                                         // position of the rank cube in the scene (see Cores3D.qml)
                                         var globalPos = outerCube.position.plus(position.times(outerCube.scale.x));
                                         positionMap[id] = globalPos
-                                        traceRedraw.restart()
+                                        rectangle.requestTraceRedraw()
                                     }
                                 }
                             }
@@ -655,7 +676,7 @@ Rectangle {
                 rectangle.parent.reload = false
                 positionMap = rectangle.parent.map
             }
-            traceRedraw.restart()
+            rectangle.requestTraceRedraw()
        }
    }
 

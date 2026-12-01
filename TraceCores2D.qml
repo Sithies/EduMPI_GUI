@@ -36,10 +36,11 @@ Rectangle {
         selectedMessage: screen.traceState ? screen.traceState.selectedMessage : null
     }
 
-    // Converted once per scene change, read by every tile.
-    readonly property var sceneCategories: scene.categories
-    readonly property var emphasisSet: toSet(scene.emphasisRanks)
-    readonly property var relatedSet: toSet(scene.relatedRanks)
+    // Converted once per scene change, read by every tile; only in the activity mode (the scene
+    // is computed when it is read).
+    readonly property var sceneCategories: activityMode ? scene.categories : []
+    readonly property var emphasisSet: toSet(activityMode ? scene.emphasisRanks : [])
+    readonly property var relatedSet: toSet(activityMode ? scene.relatedRanks : [])
     readonly property int selectedRank: traceState ? traceState.selectedRank : -1
 
     // Colours and labels of the categories (index = trace::Category), as the timeline's legend.
@@ -77,7 +78,8 @@ Rectangle {
     }
 
     function toggleRank(rank) {
-        if(!traceState || rank === undefined || rank < 0) return
+        // Selects only in the activity mode; the summary modes keep the behaviour of Cores3D/2D.
+        if(!activityMode || !traceState || rank === undefined || rank < 0) return
         traceState.selectedMessage = null
         traceState.selectedRank = traceState.selectedRank === rank ? -1 : rank
         // "Selected bar" of Trace Options: what the selected rank does at t (cleared on deselect
@@ -107,7 +109,7 @@ Rectangle {
         TraceActivityBar {
             visible: screen.activityMode
             traceState: screen.traceState
-            sceneState: scene.state
+            sceneState: screen.activityMode ? scene.state : ""
             grouped: false
             coarseHint: qsTr("Choose a smaller step to see the exact states")
             z: 1000
@@ -184,7 +186,7 @@ Rectangle {
                                             visible: (width <= parent.width)
                                         }
                                         Text{
-                                            text: screen.activityLabel(datarect.rankId)
+                                            text: screen.activityMode ? screen.activityLabel(datarect.rankId) : ""
                                             font.pixelSize: 10
                                             color: "#383936"
                                             visible: (width <= parent.width) && screen.activityMode

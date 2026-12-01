@@ -178,6 +178,12 @@ bool TraceSceneModel::grouped() const
     return m_grouped;
 }
 
+int TraceSceneModel::pairCount() const
+{
+    ensure();
+    return m_pairCount;
+}
+
 QVariantList TraceSceneModel::stars() const
 {
     ensure();
@@ -222,6 +228,7 @@ void TraceSceneModel::compute()
     m_categories.clear();
     m_arrows.clear();
     m_grouped = false;
+    m_pairCount = 0;
     m_stars.clear();
 
     std::set<int> emphasis;
@@ -317,10 +324,24 @@ void TraceSceneModel::compute()
             ++found->count;
             found->highlight = found->highlight || isSelected(m);
         }
+        m_pairCount = int(order.size());
+        // Too many pairs for a readable picture: the kMaxArrows pairs with the most bytes (ties:
+        // send order), plus the pairs of the selected rank and of the selected message.
+        QSet<quint64> keep;
+        if (order.size() > kMaxArrows) {
+            QVector<quint64> byBytes = order;
+            std::stable_sort(byBytes.begin(), byBytes.end(),
+                             [&](quint64 a, quint64 b) { return pairs[a].bytes > pairs[b].bytes; });
+            for (int i = 0; i < kMaxArrows; ++i)
+                keep.insert(byBytes[i]);
+        }
         for (quint64 key : order) {
             const Pair &p = pairs[key];
             const int sender = int(key >> 32);
             const int receiver = int(quint32(key));
+            const bool touchesSelected = m_selectedRank >= 0 && (sender == m_selectedRank || receiver == m_selectedRank);
+            if (!keep.isEmpty() && !keep.contains(key) && !p.highlight && !touchesSelected)
+                continue;
             const bool rel = isRelated(sender, receiver);
             m_arrows.append(arrow(sender, receiver, p.bytes, p.count, p.highlight, rel));
             note(sender, receiver, p.highlight, rel);
