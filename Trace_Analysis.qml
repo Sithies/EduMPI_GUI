@@ -80,6 +80,12 @@ Window {
     property bool p2p: true
     property bool collective: true
     property string selected_screen: "Cores3D"
+    // Last of the views 3D / 2D / Matrix: "Show window in 3D/2D/Matrix" (Trace Options) returns to it.
+    property string lastWindowScreen: "Cores3D"
+    onSelected_screenChanged: {
+        if(selected_screen === "Cores3D" || selected_screen === "Cores2D" || selected_screen === "CoresMatrix")
+            lastWindowScreen = selected_screen
+    }
     property string option: "send/recv ratio (per proc)"
     property color gradient1: "green"
     property color gradient2: "red"
@@ -153,8 +159,16 @@ Window {
                 // instead of pushing a second one (a hidden page would keep its connections).
                 var pages = {TraceTimeline: "/TraceTimeline.qml", Cores2D: "/Cores2D.qml",
                              CoresMatrix: "/CoresCommunicationMatrix.qml"}
+                // With a timeline the 3D and 2D views are the ones of the cursor window
+                // (trace-only types).
+                if(nodesList.timeline !== null){
+                    pages.Cores3D = "/TraceCores3D.qml"
+                    pages.Cores2D = "/TraceCores2D.qml"
+                }
                 var page = pages[run_analysis_win.selected_screen] || "/Cores3D.qml"
-                var props = run_analysis_win.selected_screen === "TraceTimeline"
+                var withState = page === "/TraceTimeline.qml" || page === "/TraceCores3D.qml"
+                        || page === "/TraceCores2D.qml"
+                var props = withState
                         ? {listNodes: nodesList, traceState: run_analysis_win.traceState}
                         : {listNodes: nodesList}
                 if(ascreen.depth > 0){

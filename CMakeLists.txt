@@ -194,14 +194,20 @@ if(EDUMPI_TRACE_ENABLED)
         trace_timeline_item.h trace_timeline_item.cpp
         trace_overview_item.h trace_overview_item.cpp
         trace_time_bar_items.h trace_time_bar_items.cpp
-        trace_cursor_controller.h trace_cursor_controller.cpp)
+        trace_cursor_controller.h trace_cursor_controller.cpp
+        trace_scene_model.h trace_scene_model.cpp
+        trace_ranks_instances.h trace_ranks_instances.cpp)
     # Views using those types; resources.qrc serves them as /TraceTimeline.qml and
     # /TraceOverviewBar.qml
     # and /TraceTimeBar.qml, loaded only when a timeline exists.
     qt_target_qml_sources(appGUI_Cluster QML_FILES
         TraceTimeline.qml
         TraceOverviewBar.qml
-        TraceTimeBar.qml)
+        TraceTimeBar.qml
+        TraceCores3D.qml
+        TraceCores2D.qml
+        TraceActivityBar.qml
+        TraceToolTip.qml)
 endif()
 
 install(TARGETS appGUI_Cluster

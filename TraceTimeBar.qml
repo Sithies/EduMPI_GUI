@@ -196,9 +196,11 @@ Rectangle {
             cursorShape: Qt.PointingHandCursor
             onClicked: btn.clicked()
         }
-        ToolTip.visible: btn_mouse.containsMouse && tip !== ""
-        ToolTip.delay: 500
-        ToolTip.text: tip
+        TraceToolTip {
+            visible: btn_mouse.containsMouse && btn.tip !== ""
+            delay: 500
+            text: btn.tip
+        }
     }
 
 
@@ -348,9 +350,11 @@ Rectangle {
             onReleased: ctl.saveBarHeight(time_bar.barHeight)
             onDoubleClicked: { time_bar.barHeight = time_bar.minBarHeight; ctl.saveBarHeight(time_bar.barHeight) }
         }
-        ToolTip.visible: resize_mouse.containsMouse && !resize_mouse.pressed
-        ToolTip.delay: 500
-        ToolTip.text: qsTr("Drag to resize the time bar · double-click: default height")
+        TraceToolTip {
+            visible: resize_mouse.containsMouse && !resize_mouse.pressed
+            delay: 500
+            text: qsTr("Drag to resize the time bar · double-click: default height")
+        }
     }
 
     ColumnLayout {
@@ -385,9 +389,11 @@ Rectangle {
                 color: "white"
                 Layout.leftMargin: 8
                 HoverHandler { id: step_label_hover }
-                ToolTip.visible: step_label_hover.hovered
-                ToolTip.delay: 300
-                ToolTip.text: qsTr("Window length: the views show [t, t + step); › moves t by one step")
+                TraceToolTip {
+                    visible: step_label_hover.hovered
+                    delay: 300
+                    text: qsTr("Window length: the views show [t, t + step); › moves t by one step")
+                }
             }
             ComboBox {
                 id: step_box
@@ -405,18 +411,22 @@ Rectangle {
                     if (time_bar.traceState)
                         time_bar.traceState.stepNs = time_bar.stepChoices[index].ns
                 }
-                ToolTip.visible: hovered
-                ToolTip.delay: 500
-                ToolTip.text: qsTr("Length of the window [t, t + step) the views show")
+                TraceToolTip {
+                    visible: step_box.hovered
+                    delay: 500
+                    text: qsTr("Length of the window [t, t + step) the views show")
+                }
             }
             Text {
                 text: qsTr("Speed")
                 color: "white"
                 Layout.leftMargin: 8
                 HoverHandler { id: speed_label_hover }
-                ToolTip.visible: speed_label_hover.hovered
-                ToolTip.delay: 300
-                ToolTip.text: qsTr("Playback: steps per real second (not seconds of the trace)")
+                TraceToolTip {
+                    visible: speed_label_hover.hovered
+                    delay: 300
+                    text: qsTr("Playback: steps per real second (not seconds of the trace)")
+                }
             }
             SpinBox {
                 id: speed_box
@@ -427,11 +437,13 @@ Rectangle {
                 editable: true
                 value: time_bar.traceState ? time_bar.traceState.stepsPerSecond : 5
                 onValueModified: if (time_bar.traceState) time_bar.traceState.stepsPerSecond = value
-                ToolTip.visible: hovered
-                ToolTip.delay: 500
-                ToolTip.text: qsTr("Steps per second while playing: %1 × %2 = %3 of the trace per real second")
-                              .arg(value).arg(time_bar.unitLabel(time_bar.stepNs))
-                              .arg(time_bar.unitLabel(value * time_bar.stepNs))
+                TraceToolTip {
+                    visible: speed_box.hovered
+                    delay: 500
+                    text: qsTr("Steps per second while playing: %1 × %2 = %3 of the trace per real second")
+                            .arg(speed_box.value).arg(time_bar.unitLabel(time_bar.stepNs))
+                            .arg(time_bar.unitLabel(speed_box.value * time_bar.stepNs))
+                }
             }
             Text {
                 text: qsTr("steps/s")
@@ -448,9 +460,11 @@ Rectangle {
                 id: rank_only_box
                 enabled: time_bar.traceState && time_bar.traceState.selectedRank >= 0
                 text: enabled ? qsTr("Rank %1 only").arg(time_bar.traceState.selectedRank) : qsTr("Rank only")
-                ToolTip.visible: hovered
-                ToolTip.delay: 500
-                ToolTip.text: qsTr("Event jumps use only the events of the rank selected in the timeline")
+                TraceToolTip {
+                    visible: rank_only_box.hovered
+                    delay: 500
+                    text: qsTr("Event jumps use only the events of the rank selected in the timeline")
+                }
                 checked: false
                 palette.windowText: "white"
                 Layout.leftMargin: 6
@@ -460,18 +474,22 @@ Rectangle {
                 text: qsTr("View follows")
                 checked: true
                 palette.windowText: "white"
-                ToolTip.visible: hovered
-                ToolTip.delay: 500
-                ToolTip.text: qsTr("The timeline view turns the page when the window leaves it")
+                TraceToolTip {
+                    visible: follow_box.hovered
+                    delay: 500
+                    text: qsTr("The timeline view turns the page when the window leaves it")
+                }
             }
             CheckBox {
                 id: zoom_box
                 text: qsTr("Zoom overview")
                 checked: false
                 palette.windowText: "white"
-                ToolTip.visible: hovered
-                ToolTip.delay: 500
-                ToolTip.text: qsTr("Wheel over the run strip zooms it, dragging pans it; off: the whole run")
+                TraceToolTip {
+                    visible: zoom_box.hovered
+                    delay: 500
+                    text: qsTr("Wheel over the run strip zooms it, dragging pans it; off: the whole run")
+                }
             }
             BarButton {
                 label: qsTr("⟲ t")
@@ -546,11 +564,13 @@ Rectangle {
                     text: "t = " + time_bar.formatSeconds(time_bar.cursorNs)
                 }
                 HoverHandler { id: t_hover; cursorShape: Qt.IBeamCursor }
-                ToolTip.visible: t_hover.hovered && !t_input.activeFocus
-                ToolTip.delay: 500
-                ToolTip.text: qsTr("Window %1 – %2 · click to type a time in seconds")
-                              .arg(time_bar.formatSeconds(time_bar.cursorNs))
-                              .arg(time_bar.formatSeconds(Math.min(time_bar.lengthNs, time_bar.cursorNs + time_bar.stepNs)))
+                TraceToolTip {
+                    visible: t_hover.hovered && !t_input.activeFocus
+                    delay: 500
+                    text: qsTr("Window %1 – %2 · click to type a time in seconds")
+                            .arg(time_bar.formatSeconds(time_bar.cursorNs))
+                            .arg(time_bar.formatSeconds(Math.min(time_bar.lengthNs, time_bar.cursorNs + time_bar.stepNs)))
+                }
             }
             BarButton {
                 id: info_button
@@ -620,11 +640,13 @@ Rectangle {
                         }
                         time_bar.traceState.viewRequested(startNs, endNs)
                     }
-                    ToolTip.visible: hoverNs >= 0
-                    ToolTip.text: time_bar.formatSeconds(hoverNs)
-                                  + (zoomable ? qsTr(" · click: t here · drag: pan · wheel: zoom · drag the frame: move the view")
-                                              : qsTr(" · click: t here · drag the frame: move the view"))
-                    ToolTip.delay: 300
+                    TraceToolTip {
+                        visible: run_strip.hoverNs >= 0
+                        text: time_bar.formatSeconds(run_strip.hoverNs)
+                                + (run_strip.zoomable ? qsTr(" · click: t here · drag: pan · wheel: zoom · drag the frame: move the view")
+                                : qsTr(" · click: t here · drag the frame: move the view"))
+                        delay: 300
+                    }
 
                     EdgeMarks {
                         anchors.fill: parent

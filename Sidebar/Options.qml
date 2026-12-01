@@ -6,8 +6,8 @@ import QtQuick.Dialogs
 Rectangle {
     id: options
     width: 250
-    height: 500
-    implicitHeight: 500
+    height: implicitHeight
+    implicitHeight: 500 + (traceMode ? 30 : 0)
     color: "#383936"
 
     property string screen: selected_screen;
@@ -16,6 +16,15 @@ Rectangle {
         combo.updateComboOptions()
 
     }
+
+    // Trace window (Sidebar_Trace): offers "activity at time (trace)" first for the views that
+    // show it. Default keeps the main window and the DB analysis window as they are.
+    property bool traceMode: false
+    readonly property bool traceActivity: traceMode && nodesList !== null && nodesList.timeline !== null
+    onTraceActivityChanged: combo.updateComboOptions()
+    // Trace window: the colour mode last picked in the list of 3D / 2D; it stays selected when
+    // the view changes ("" = first entry).
+    property string traceListOption: ""
 
     Rectangle {
         id: rectangle
@@ -38,10 +47,19 @@ Rectangle {
             Layout.fillWidth: true
             anchors.margins: 5
 
+            Text {
+                // Trace window only: says what the list below is for.
+                visible: options.traceMode
+                text: qsTr("Colour by:")
+                color: "white"
+                font.pointSize: 12
+                Layout.alignment: Qt.AlignHCenter
+                Layout.topMargin: 20
+            }
             ComboBox {
                 id: combo
                 implicitWidth: 230
-                Layout.topMargin: 20
+                Layout.topMargin: options.traceMode ? 0 : 20
                 Layout.alignment: Qt.AlignHCenter
                 font.pointSize: 10
 
@@ -74,6 +92,9 @@ Rectangle {
                         //comboModel.append({ text: "max send ratio (across all procs)" })
                         //comboModel.append({ text: "max recv ratio (across all procs)" })
                     } else {
+                        if (traceActivity && (screen === "Cores3D" || screen === "Cores2D")) {
+                            comboModel.append({ text: "activity at time (trace)" })
+                        }
                         comboModel.append({ text: "send/recv ratio (per proc)" })
                         comboModel.append({ text: "max send ratio (across all procs)" })
                         comboModel.append({ text: "max recv ratio (across all procs)" })
@@ -81,14 +102,30 @@ Rectangle {
                         comboModel.append({ text: "wait for late recver (per proc)" })
                     }
 
-                    combo.currentIndex = 0
+                    var index = 0
+                    if (traceMode && screen !== "CoresMatrix") {
+                        for (var i = 0; i < comboModel.count; i++)
+                            if (comboModel.get(i).text === traceListOption)
+                                index = i
+                    }
+                    combo.currentIndex = index
                     option = combo.currentText
                     setComboColors(option)
                 }
 
                 function setComboColors(value) {
                     // Standard 2-Farben-Verläufe
-                    if (option === "send/recv ratio (per proc)") {
+                    if (option === "activity at time (trace)") {
+                        // The view shows its own legend of the activity categories.
+                        useMultiColorGradient = false
+                        gradient1 = "transparent"
+                        gradient2 = "transparent"
+                        gradient3 = ""
+                        gradient4 = ""
+                        gradient_text1 = ""
+                        gradient_text2 = ""
+
+                    } else if (option === "send/recv ratio (per proc)") {
                         useMultiColorGradient = false
                         gradient1 = "green"
                         gradient2 = "red"
@@ -138,6 +175,8 @@ Rectangle {
                 }
 
                 onActivated: {
+                    if (traceMode && screen !== "CoresMatrix")
+                        traceListOption = currentText
                     option = currentValue
                     setComboColors(currentValue)
 

@@ -84,7 +84,12 @@ Rectangle {
                 onCheckStateChanged: {
                     if(checked){
                         selected_screen = "Cores3D"
-                        view.replace("/Cores3D.qml", {listNodes : nodesList})
+                        if(timelineAvailable){
+                            // Trace window: 3D view of the cursor window (trace-only types).
+                            view.replace("/TraceCores3D.qml", {listNodes : nodesList, traceState : traceState})
+                        } else {
+                            view.replace("/Cores3D.qml", {listNodes : nodesList})
+                        }
                         //three_d_check.checked = false
                         //cm_check.checked = false
                     }
@@ -106,7 +111,12 @@ Rectangle {
                 onCheckStateChanged: {
                     if(checked){
                         selected_screen = "Cores2D"
-                        view.replace("/Cores2D.qml", {listNodes : nodesList})
+                        if(timelineAvailable){
+                            // Trace window: 2D view of the cursor window (trace-only types).
+                            view.replace("/TraceCores2D.qml", {listNodes : nodesList, traceState : traceState})
+                        } else {
+                            view.replace("/Cores2D.qml", {listNodes : nodesList})
+                        }
                         //two_d_check.checked = false
                         //cm_check.checked = false
                     }

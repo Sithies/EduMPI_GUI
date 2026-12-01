@@ -417,29 +417,7 @@ void TraceTimelineItem::clickAt(qreal x, qreal y)
     emit timeClicked(hit.valid ? hit.startNs : ns, rank);
     if (!hit.valid)
         return;
-    QVariantMap d;
-    d.insert(QStringLiteral("function"), hit.function);
-    d.insert(QStringLiteral("rank"), hit.rank);
-    d.insert(QStringLiteral("startNs"), double(hit.startNs));
-    d.insert(QStringLiteral("startUs"), double(hit.startNs) / 1000.0);
-    d.insert(QStringLiteral("durationUs"), double(hit.durationNs) / 1000.0);
-    d.insert(QStringLiteral("waitUs"), double(hit.waitNs) / 1000.0);
-    d.insert(QStringLiteral("partner"), hit.partner);
-    d.insert(QStringLiteral("bytes"), double(hit.bytes));
-    d.insert(QStringLiteral("tag"), hit.tag);
-    d.insert(QStringLiteral("comm"), double(hit.comm));
-    d.insert(QStringLiteral("callPath"), hit.callPath);
-    d.insert(QStringLiteral("completes"), hit.completes);
-    d.insert(QStringLiteral("messageCount"), hit.messageCount);
-    if (hit.messageIndex >= 0 && hit.messageIndex < detail->messages.size()) {
-        const trace::Message &m = detail->messages[hit.messageIndex];
-        if (m.sendNs >= 0 && m.receiver >= 0) {
-            d.insert(QStringLiteral("messageSender"), m.sender);
-            d.insert(QStringLiteral("messageReceiver"), m.receiver);
-            d.insert(QStringLiteral("messageSendNs"), double(m.sendNs));
-        }
-    }
-    emit barClicked(d);
+    emit barClicked(trace::hitDetails(*detail, hit));
 }
 
 void TraceTimelineItem::paint(QPainter *painter)

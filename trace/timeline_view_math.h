@@ -2,6 +2,7 @@
 
 #include <QString>
 #include <QStringList>
+#include <QVariantMap>
 #include <QVector>
 #include <QtGlobal>
 
@@ -67,6 +68,12 @@ struct HitResult {
 // communicator. valid == false for an invalid row, ns outside the trace or outside the loaded
 // window of an incomplete store.
 HitResult activityAt(const TimelineStore &detail, int rowIndex, qint64 ns);
+
+// The details of a valid hit as QML reads them ("Selected bar" of the trace window): function,
+// rank, startNs, startUs, durationUs, waitUs, partner, bytes, tag, comm, callPath, completes,
+// messageCount, and messageSender / messageReceiver / messageSendNs for a matched P2P message.
+// store is the one activityAt was called on.
+QVariantMap hitDetails(const TimelineStore &store, const HitResult &hit);
 
 enum class PhaseLevel { Outermost, Innermost };
 

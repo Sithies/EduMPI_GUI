@@ -581,4 +581,31 @@ qint64 adjacentEventNs(const TimelineStore &store, int rank, qint64 ns, bool for
     return best;
 }
 
+QVariantMap hitDetails(const TimelineStore &store, const HitResult &hit)
+{
+    QVariantMap d;
+    d.insert(QStringLiteral("function"), hit.function);
+    d.insert(QStringLiteral("rank"), hit.rank);
+    d.insert(QStringLiteral("startNs"), double(hit.startNs));
+    d.insert(QStringLiteral("startUs"), double(hit.startNs) / 1000.0);
+    d.insert(QStringLiteral("durationUs"), double(hit.durationNs) / 1000.0);
+    d.insert(QStringLiteral("waitUs"), double(hit.waitNs) / 1000.0);
+    d.insert(QStringLiteral("partner"), hit.partner);
+    d.insert(QStringLiteral("bytes"), double(hit.bytes));
+    d.insert(QStringLiteral("tag"), hit.tag);
+    d.insert(QStringLiteral("comm"), double(hit.comm));
+    d.insert(QStringLiteral("callPath"), hit.callPath);
+    d.insert(QStringLiteral("completes"), hit.completes);
+    d.insert(QStringLiteral("messageCount"), hit.messageCount);
+    if (hit.messageIndex >= 0 && hit.messageIndex < store.messages.size()) {
+        const Message &m = store.messages[hit.messageIndex];
+        if (m.sendNs >= 0 && m.receiver >= 0) {
+            d.insert(QStringLiteral("messageSender"), m.sender);
+            d.insert(QStringLiteral("messageReceiver"), m.receiver);
+            d.insert(QStringLiteral("messageSendNs"), double(m.sendNs));
+        }
+    }
+    return d;
+}
+
 } // namespace trace

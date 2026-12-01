@@ -191,6 +191,9 @@ Item {
                         menuItem.item.view = ascreen
                         menuItem.item.traceMode = true
                     }
+                    if(aSource == "Options.qml"){
+                        menuItem.item.traceMode = true
+                    }
                     if(aSource == "Screenshot.qml"){
                         menuItem.item.main_item = rootScreen
                     }

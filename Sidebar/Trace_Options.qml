@@ -151,7 +151,7 @@ Rectangle {
                 wrapMode: Text.Wrap
                 color: "#999999"
                 text: trace_options.bar ? trace_options.barLines().join("\n")
-                                        : qsTr("Click a bar in the timeline to see its details.")
+                                        : qsTr("Click a bar in the timeline or a rank in 3D/2D to see its details.")
             }
 
             Text {
@@ -196,7 +196,7 @@ Rectangle {
                     // A running playback would replace the window with its next second.
                     bottom_main.pausePlayback()
                     nodesList.showTraceWindow(traceState.viewStartNs / 1e9, traceState.viewEndNs / 1e9)
-                    selected_screen = "Cores3D"
+                    selected_screen = lastWindowScreen
                 }
             }
             Text {
